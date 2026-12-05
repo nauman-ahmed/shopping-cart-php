@@ -7,8 +7,8 @@ namespace App\Http;
 use Closure;
 
 /**
- * Very small router: "/cart/items/{id}" becomes the regex "#^/cart/items/(?<id>\d+)$#".
- * Only numeric {params} are supported, which is all this API needs.
+ * Very small router: "/cart/items/{id}" becomes the regex "#^/cart/items/(?<id>[1-9]\d*)$#".
+ * Only positive integer {params} are supported: ids start at 1, so "/orders/0" is simply not a route.
  */
 final class Router
 {
@@ -21,7 +21,7 @@ final class Router
      */
     public function add(string $method, string $pattern, callable $handler, bool $public = false): void
     {
-        $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?<$1>\d+)', $pattern) . '$#';
+        $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?<$1>[1-9]\d*)', $pattern) . '$#';
 
         $this->routes[] = [
             'method' => $method,

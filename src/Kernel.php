@@ -4,72 +4,113 @@ declare(strict_types=1);
 
 namespace App;
 
-use App\Cart\CartController;
-use App\Cart\CartService;
-use App\Cart\PdoCartRepository;
-use App\Catalog\PdoProductRepository;
-use App\Catalog\ProductController;
-use App\Catalog\ProductListQuery;
-use App\Database\TransactionManager;
+use App\Cart\Application\CartService;
+use App\Cart\Application\EventHandler\CheckOutCartWhenOrderPlaced;
+use App\Cart\Infrastructure\CatalogProductAdapter;
+use App\Cart\Infrastructure\PdoCartRepository;
+use App\Cart\Infrastructure\SqlCartQuery;
+use App\Cart\UI\CartController;
+use App\Catalog\Infrastructure\PdoProductRepository;
+use App\Catalog\Infrastructure\SqlProductCatalogQuery;
+use App\Catalog\UI\ProductController;
 use App\Http\ExceptionMapper;
 use App\Http\HttpException;
 use App\Http\JsonResponse;
 use App\Http\Request;
 use App\Http\Router;
-use App\Identity\UserRepository;
-use App\Inventory\PdoStockRepository;
-use App\Ordering\CheckoutController;
-use App\Ordering\CheckoutService;
-use App\Ordering\OrderController;
-use App\Ordering\OrderService;
-use App\Ordering\PdoOrderRepository;
-use App\Payment\PaymentController;
-use App\Payment\PaymentService;
-use App\Payment\PdoPaymentRepository;
-use App\Shared\DomainException;
+use App\Identity\Infrastructure\PdoUserRepository;
+use App\Inventory\Application\EventHandler\StockReservationHandler;
+use App\Inventory\Infrastructure\PdoStockRepository;
+use App\Ordering\Application\CheckoutService;
+use App\Ordering\Application\OrderPaymentService;
+use App\Ordering\Application\Query\OrderQueries;
+use App\Ordering\Domain\Event\OrderCancelled;
+use App\Ordering\Domain\Event\OrderConfirmed;
+use App\Ordering\Domain\Event\OrderPlaced;
+use App\Ordering\Infrastructure\CartCheckoutSource;
+use App\Ordering\Infrastructure\PdoOrderRepository;
+use App\Ordering\UI\CheckoutController;
+use App\Ordering\UI\OrderController;
+use App\Payment\Application\PaymentService;
+use App\Payment\Infrastructure\OrderingAdapter;
+use App\Payment\Infrastructure\PdoPaymentRepository;
+use App\Payment\UI\PaymentController;
+use App\Shared\Domain\DomainException;
+use App\Shared\Infrastructure\IdSequence;
+use App\Shared\Infrastructure\PdoTransactionManager;
+use App\Shared\Infrastructure\SynchronousEventBus;
 use PDO;
 use Throwable;
 
 /**
- * Builds the object graph by hand (manual dependency injection) and handles one request.
- * This is the only place that knows which interface gets which implementation
- * (e.g. CartRepository -> PdoCartRepository).
+ * Composition root: the ONLY place that knows every concrete class.
+ * It plugs adapters into ports, subscribes event handlers, and registers routes.
+ * In stage 5 Symfony's container and config replace this file.
  */
 final class Kernel
 {
     private readonly Router $router;
-    private readonly UserRepository $users;
+    private readonly PdoUserRepository $users;
     private readonly ExceptionMapper $exceptions;
 
     public function __construct(PDO $pdo)
     {
-        $transactions = new TransactionManager($pdo);
-        $this->users = new UserRepository($pdo);
+        $transactions = new PdoTransactionManager($pdo);
+        $events = new SynchronousEventBus($pdo);
+        $ids = new IdSequence($pdo);
+        $this->users = new PdoUserRepository($pdo);
         $this->exceptions = new ExceptionMapper();
 
+        // --- Catalog
         $products = new PdoProductRepository($pdo);
-        $carts = new PdoCartRepository($pdo);
-        $stocks = new PdoStockRepository($pdo);
-        $orders = new PdoOrderRepository($pdo);
-        $payments = new PdoPaymentRepository($pdo);
+        $productController = new ProductController(new SqlProductCatalogQuery($pdo));
 
-        $product = new ProductController(new ProductListQuery($pdo));
-        $cart = new CartController(new CartService($carts, $products, $transactions));
-        $checkout = new CheckoutController(new CheckoutService($carts, $stocks, $orders, $transactions));
-        $order = new OrderController(new OrderService($orders));
-        $payment = new PaymentController(new PaymentService($orders, $stocks, $payments, $transactions));
+        // --- Cart
+        $carts = new PdoCartRepository($pdo, $ids);
+        $cartQuery = new SqlCartQuery($pdo);
+        $cartController = new CartController(
+            new CartService($carts, new CatalogProductAdapter($products), $transactions),
+            $cartQuery,
+        );
 
+        // --- Inventory
+        $stockHandler = new StockReservationHandler(new PdoStockRepository($pdo));
+
+        // --- Ordering
+        $orders = new PdoOrderRepository($pdo, $ids);
+        $orderQueries = new OrderQueries($orders);
+        $orderPayments = new OrderPaymentService($orders, $events, $transactions);
+        $checkoutController = new CheckoutController(
+            new CheckoutService(new CartCheckoutSource($cartQuery), $orders, $events, $transactions),
+            $orderQueries,
+        );
+        $orderController = new OrderController($orderQueries);
+
+        // --- Payment
+        $paymentController = new PaymentController(new PaymentService(
+            new OrderingAdapter($orderQueries, $orderPayments),
+            new PdoPaymentRepository($pdo, $ids),
+            $transactions,
+        ));
+
+        // --- Who reacts to which event (handlers run in subscription order)
+        $events->subscribe(OrderPlaced::class, $stockHandler->onOrderPlaced(...));
+        $events->subscribe(OrderPlaced::class, new CheckOutCartWhenOrderPlaced($carts));
+        $events->subscribe(OrderConfirmed::class, $stockHandler->onOrderConfirmed(...));
+        $events->subscribe(OrderCancelled::class, $stockHandler->onOrderCancelled(...));
+
+        // --- Routes
         $this->router = new Router();
-        $this->router->add('GET', '/products', $product->list(...), public: true);
-        $this->router->add('GET', '/cart', $cart->show(...));
-        $this->router->add('POST', '/cart/items', $cart->addItem(...));
-        $this->router->add('PATCH', '/cart/items/{id}', $cart->changeQuantity(...));
-        $this->router->add('DELETE', '/cart/items/{id}', $cart->removeItem(...));
-        $this->router->add('DELETE', '/cart/items', $cart->clear(...));
-        $this->router->add('POST', '/checkout', $checkout->checkout(...));
-        $this->router->add('GET', '/orders', $order->list(...));
-        $this->router->add('GET', '/orders/{id}', $order->show(...));
-        $this->router->add('POST', '/orders/{id}/payments', $payment->pay(...));
+        $this->router->add('GET', '/products', $productController->list(...), public: true);
+        $this->router->add('GET', '/cart', $cartController->show(...));
+        $this->router->add('POST', '/cart/items', $cartController->addItem(...));
+        $this->router->add('PATCH', '/cart/items/{id}', $cartController->changeQuantity(...));
+        $this->router->add('DELETE', '/cart/items/{id}', $cartController->removeItem(...));
+        $this->router->add('DELETE', '/cart/items', $cartController->clear(...));
+        $this->router->add('POST', '/checkout', $checkoutController->checkout(...));
+        $this->router->add('GET', '/orders', $orderController->list(...));
+        $this->router->add('GET', '/orders/{id}', $orderController->show(...));
+        $this->router->add('POST', '/orders/{id}/payments', $paymentController->pay(...));
     }
 
     public function handle(Request $request): JsonResponse

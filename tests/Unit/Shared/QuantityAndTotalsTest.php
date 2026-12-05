@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Shared;
 
-use App\Shared\InvalidQuantity;
-use App\Shared\Money;
-use App\Shared\Quantity;
-use App\Shared\Totals;
+use App\Shared\Domain\InvalidQuantity;
+use App\Shared\Domain\Money;
+use App\Shared\Domain\Quantity;
+use App\Shared\Domain\Totals;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 

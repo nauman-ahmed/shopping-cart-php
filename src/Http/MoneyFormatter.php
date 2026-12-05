@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use App\Shared\Money;
+use App\Shared\Domain\Money;
 
 /**
  * Inside the app money is a Money object (integer cents). Only when we build

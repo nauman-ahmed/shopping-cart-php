@@ -4,16 +4,19 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use App\Cart\CartItemNotFound;
-use App\Cart\EmptyCart;
-use App\Catalog\ProductNotFound;
-use App\Inventory\InsufficientStock;
-use App\Ordering\InvalidOrderStateTransition;
-use App\Ordering\OrderBelongsToAnotherCustomer;
-use App\Ordering\OrderNotFound;
-use App\Shared\ConcurrencyConflict;
-use App\Shared\DomainException;
-use App\Shared\InvalidQuantity;
+use App\Cart\Domain\CartAlreadyCheckedOut;
+use App\Cart\Domain\CartItemNotFound;
+use App\Cart\Domain\EmptyCart;
+use App\Cart\Domain\ProductNotInCatalog;
+use App\Inventory\Domain\InsufficientStock;
+use App\Ordering\Domain\CannotPlaceEmptyOrder;
+use App\Ordering\Domain\InvalidOrderStateTransition;
+use App\Ordering\Domain\OrderBelongsToAnotherCustomer;
+use App\Ordering\Domain\OrderNotFound;
+use App\Payment\Domain\PayableOrderNotFound;
+use App\Shared\Domain\ConcurrencyConflict;
+use App\Shared\Domain\DomainException;
+use App\Shared\Domain\InvalidQuantity;
 
 /**
  * The ONE place that translates business errors into HTTP.
@@ -25,12 +28,15 @@ final class ExceptionMapper
     private const array MAP = [
         InvalidQuantity::class => [400, 'INVALID_INPUT'],
         EmptyCart::class => [400, 'EMPTY_CART'],
+        CannotPlaceEmptyOrder::class => [400, 'EMPTY_CART'],
         OrderBelongsToAnotherCustomer::class => [403, 'FORBIDDEN'],
-        ProductNotFound::class => [404, 'PRODUCT_NOT_FOUND'],
+        ProductNotInCatalog::class => [404, 'PRODUCT_NOT_FOUND'],
         CartItemNotFound::class => [404, 'ITEM_NOT_FOUND'],
         OrderNotFound::class => [404, 'ORDER_NOT_FOUND'],
+        PayableOrderNotFound::class => [404, 'ORDER_NOT_FOUND'],
         InsufficientStock::class => [409, 'INSUFFICIENT_STOCK'],
         InvalidOrderStateTransition::class => [409, 'INVALID_ORDER_STATE'],
+        CartAlreadyCheckedOut::class => [409, 'CART_CHECKED_OUT'],
         ConcurrencyConflict::class => [409, 'CONCURRENT_MODIFICATION'],
     ];
 

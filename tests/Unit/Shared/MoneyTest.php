@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Shared;
 
-use App\Shared\Money;
+use App\Shared\Domain\Money;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 

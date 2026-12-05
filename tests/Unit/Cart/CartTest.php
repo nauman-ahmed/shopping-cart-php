@@ -4,70 +4,63 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Cart;
 
-use App\Cart\Cart;
-use App\Cart\CartItem;
-use App\Cart\CartItemNotFound;
-use App\Cart\CartStatus;
-use App\Cart\EmptyCart;
-use App\Catalog\Product;
-use App\Shared\Money;
-use App\Shared\Quantity;
-use LogicException;
+use App\Cart\Domain\Cart;
+use App\Cart\Domain\CartAlreadyCheckedOut;
+use App\Cart\Domain\CartId;
+use App\Cart\Domain\CartItem;
+use App\Cart\Domain\CartItemId;
+use App\Cart\Domain\CartItemNotFound;
+use App\Cart\Domain\CartStatus;
+use App\Cart\Domain\EmptyCart;
+use App\Shared\Domain\CustomerId;
+use App\Shared\Domain\ProductId;
+use App\Shared\Domain\Quantity;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Pure business rules: no database, no HTTP, runs in milliseconds.
+ * Pure domain tests: no database, no HTTP, no other modules.
  */
 final class CartTest extends TestCase
 {
-    private Product $mouse;
-    private Product $laptop;
+    private const int MOUSE = 101;
 
-    protected function setUp(): void
+    private function newCart(): Cart
     {
-        $this->mouse = new Product(101, 'Wireless Mouse', Money::eur(2500));
-        $this->laptop = new Product(102, 'Laptop', Money::eur(99900));
+        return Cart::open(new CartId(1), new CustomerId(25));
     }
 
     public function testAddingSameProductTwiceMergesIntoOneLine(): void
     {
-        $cart = Cart::open(25);
-        $cart->addProduct($this->mouse, new Quantity(2));
-        $cart->addProduct($this->mouse, new Quantity(1));
+        $cart = $this->newCart();
+        $first = $cart->addProduct(new CartItemId(10), new ProductId(self::MOUSE), new Quantity(2));
+        $second = $cart->addProduct(new CartItemId(11), new ProductId(self::MOUSE), new Quantity(1));
 
         self::assertCount(1, $cart->items());
-        self::assertSame(3, $cart->items()[0]->quantity()->value);
+        self::assertSame($first, $second);                // same line...
+        self::assertSame(10, $second->id->value);         // ...the spare id 11 was not used
+        self::assertSame(3, $second->quantity()->value);
     }
 
-    public function testTotalsMatchTheDesignExample(): void
+    public function testChangeQuantitySetsAbsoluteValue(): void
     {
-        $cart = Cart::open(25);
-        $cart->addProduct($this->laptop, new Quantity(1));
-        $cart->addProduct($this->mouse, new Quantity(2));
+        $cart = $this->cartWithMouse(quantity: 5);
 
-        self::assertSame(105400, $cart->totals()->total->cents);
+        $cart->changeQuantity(new CartItemId(501), new Quantity(3));
+
+        self::assertSame(3, $cart->items()[0]->quantity()->value);
     }
 
     public function testChangeQuantityOfUnknownItemThrows(): void
     {
         $this->expectException(CartItemNotFound::class);
-        Cart::open(25)->changeQuantity(999, new Quantity(1));
-    }
-
-    public function testChangeQuantitySetsAbsoluteValue(): void
-    {
-        $cart = $this->savedCartWithMouse(quantity: 5);
-
-        $cart->changeQuantity(501, new Quantity(3));
-
-        self::assertSame(3, $cart->items()[0]->quantity()->value);
+        $this->newCart()->changeQuantity(new CartItemId(999), new Quantity(1));
     }
 
     public function testRemoveUnknownItemIsANoOp(): void
     {
-        $cart = $this->savedCartWithMouse(quantity: 1);
+        $cart = $this->cartWithMouse(quantity: 1);
 
-        $cart->removeItem(999);
+        $cart->removeItem(new CartItemId(999));
 
         self::assertCount(1, $cart->items());
     }
@@ -75,24 +68,23 @@ final class CartTest extends TestCase
     public function testEmptyCartCannotCheckOut(): void
     {
         $this->expectException(EmptyCart::class);
-        Cart::open(25)->checkOut();
+        $this->newCart()->checkOut();
     }
 
     public function testCheckedOutCartCannotBeChanged(): void
     {
-        $cart = Cart::open(25);
-        $cart->addProduct($this->mouse, new Quantity(1));
+        $cart = $this->cartWithMouse(quantity: 1);
         $cart->checkOut();
 
         self::assertSame(CartStatus::CheckedOut, $cart->status());
-        $this->expectException(LogicException::class);
-        $cart->addProduct($this->mouse, new Quantity(1));
+        $this->expectException(CartAlreadyCheckedOut::class);
+        $cart->clear();
     }
 
-    private function savedCartWithMouse(int $quantity): Cart
+    private function cartWithMouse(int $quantity): Cart
     {
-        $item = new CartItem(501, 101, 'Wireless Mouse', Money::eur(2500), new Quantity($quantity));
+        $item = new CartItem(new CartItemId(501), new ProductId(self::MOUSE), new Quantity($quantity));
 
-        return Cart::reconstitute(201, 25, CartStatus::Active, [$item]);
+        return Cart::reconstitute(new CartId(201), new CustomerId(25), CartStatus::Active, [$item]);
     }
 }

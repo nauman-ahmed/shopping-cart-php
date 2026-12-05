@@ -4,8 +4,8 @@ A practice project that grows step by step. Each stage is a git tag.
 
 1. **Messy PHP** (`stage-1`): everything in one `index.php`
 2. **Structured, clean code** (`stage-2`): Controller / Service / Repository layers + tests
-3. **DDD lite** ← *we are here*
-4. Strict DDD
+3. **DDD lite** (`stage-3`): rich domain model, modules, value objects
+4. **Strict DDD** ← *we are here*
 5. Symfony
 
 ## Run it
@@ -13,7 +13,7 @@ A practice project that grows step by step. Each stage is a git tag.
 ```bash
 composer install
 composer serve        # = php -S localhost:8000 public/index.php
-composer test         # 66 tests: 33 unit + 33 end-to-end
+composer test         # 132 tests: unit, architecture, end-to-end
 ```
 
 The SQLite file `shop.sqlite` is created the first time from `database/schema.sql`, with demo data. Delete it to reset.
@@ -37,53 +37,70 @@ The SQLite file `shop.sqlite` is created the first time from `database/schema.sq
 | GET | `/orders/{id}` | 200 / 403 / 404 |
 | POST | `/orders/{id}/payments` `{"succeed":true}` | 201 / 409 (fake provider) |
 
-New possible error: `409 CONCURRENT_MODIFICATION` when two requests change the same stock or order at the same moment (optimistic locking). The client can retry.
-
-## Structure (stage 3): organised by business area
+## Structure: every module has the same 4 layers
 
 ```
-src/
-  Shared/       Money, Quantity, Totals (value objects), DomainException, ConcurrencyConflict
-  Catalog/      Product (entity), ProductRepository (interface) + Pdo..., ProductListQuery (read model)
-  Cart/         Cart (aggregate root), CartItem, CartRepository + Pdo..., CartService, CartController
-  Inventory/    Stock (aggregate root), StockRepository + Pdo..., InsufficientStock
-  Ordering/     Order (aggregate root + state machine), OrderItem, CheckoutService, OrderService, controllers
-  Payment/      Payment, PaymentRepository + Pdo..., PaymentService, PaymentController
-  Http/         Request, JsonResponse, Router, HttpException, ExceptionMapper, MoneyFormatter
-  Identity/     UserRepository (only for the login check)
-  Database/     PDO connection + TransactionManager
-  Kernel.php    wires interfaces to implementations, routes, error handling
+src/<Module>/
+  Domain/          entities, value objects, aggregates, repository INTERFACES, domain events, exceptions
+                   -> pure PHP: no PDO, no HTTP, no other modules
+  Application/     use cases (commands), queries + read DTOs, ports (interfaces it needs), event handlers
+  Infrastructure/  PDO repositories, SQL read models, adapters that implement the ports
+  UI/              controllers: HTTP -> command/query -> JSON
 ```
 
-## Stage 2 → stage 3
+```
+Modules:  Catalog  Cart  Inventory  Ordering  Payment   (+ Identity for the login check)
+Shared/   Domain: Money, Quantity, Totals, typed ids (CustomerId, ProductId, OrderId), AggregateRoot, DomainEvent
+          Application: TransactionManager, EventBus (ports)
+          Infrastructure: Database, PdoTransactionManager, SynchronousEventBus, IdSequence, VersionTracker
+Http/     Request, JsonResponse, Router, HttpException, ExceptionMapper
+Kernel    composition root: plugs adapters into ports, subscribes event handlers, registers routes
+```
 
-| Stage 2 (clean code) | Stage 3 (DDD lite) |
+**Dependency rule:** `UI → Application → Domain ← Infrastructure`. It's enforced by `tests/Unit/Architecture/LayerDependencyTest.php`.
+
+## How the modules talk to each other
+
+```
+POST /checkout
+  Ordering  CheckoutService
+     ├─ CheckoutSource port ──► CartCheckoutSource adapter ──► Cart's CartQuery (current prices)
+     ├─ Order::place()  records  OrderPlaced
+     └─ EventBus.publish(OrderPlaced)           (same transaction)
+            ├─ outbox_events  ← stored as JSON
+            ├─ Inventory  StockReservationHandler::onOrderPlaced   → Stock::reserve()  (may throw → rollback)
+            └─ Cart       CheckOutCartWhenOrderPlaced              → Cart::checkOut()
+
+POST /orders/{id}/payments
+  Payment   PaymentService
+     ├─ Orders port ──► OrderingAdapter ──► Ordering's OrderQueries / OrderPaymentService
+     ├─ Payment::succeeded()/failed()  saved
+     └─ Ordering confirms/cancels the Order → OrderConfirmed / OrderCancelled
+            └─ Inventory confirmSale() / release()
+```
+
+Modules know **ids** (shared kernel), **published events**, and **ports**, and nothing else from each other.
+
+## Stage 3 → stage 4
+
+| Stage 3 (DDD lite) | Stage 4 (strict DDD) |
 |---|---|
-| Folders by technical job | Folders by business area (module) |
-| Data = plain arrays, rules in services ("anemic model") | Rules **inside** objects: `$cart->addProduct()`, `$stock->reserve()`, `$order->confirmPayment()` |
-| Money = `int` | `Money` value object (immutable, no negatives, currency checked) |
-| `quantity > 0` checked in the service | `Quantity` value object: if you have one, it's valid |
-| Order status rules in SQL `WHERE` | State machine in `OrderStatus::canTransitionTo()` |
-| Repository per table, returns arrays | Repository per **aggregate**, returns objects; an **interface** + a PDO class |
-| Atomic `UPDATE ... WHERE available >= ?` | Rule checked in `Stock`, concurrency guarded by **optimistic locking** (`version` column) |
-| Exceptions named after HTTP (`ConflictException`) | Domain exceptions (`InsufficientStock`); `Http/ExceptionMapper` decides the status |
-| Services had the logic | Application services only coordinate: load → call domain method → save |
+| Flat module folders | `Domain / Application / Infrastructure / UI` in every module |
+| Plain `int` ids | Typed ids: `CartId`, `OrderId`, `ProductId`... A wrong id type is a `TypeError` |
+| `assignId()` after INSERT | `repository->nextIdentity()` before creating (from `id_sequences`); aggregates are complete from birth |
+| `version` field in entities | `VersionTracker` in the repository; the domain doesn't know about locking |
+| Checkout service changed Cart + Stock + Order | Checkout changes only `Order`; Inventory and Cart react to `OrderPlaced` |
+| `Ordering` imported `Cart\CartItem` | Ports + adapters (anti-corruption layer); modules share only ids and events |
+| CartItem held name + price | CartItem holds only product id + quantity; prices come from the catalog when read |
+| Services returned aggregates to controllers | Commands return ids; controllers read results through queries (CQRS) |
+| No events | Domain events + **transactional outbox** table |
+| Layer rules by convention | Layer rules checked by an architecture test |
 
-## Key DDD words used here
+## Known trade-offs (talk about these in a review)
 
-- **Entity:** has an identity that stays the same while its data changes (`Product`, `CartItem`).
-- **Value object:** no identity, compared by value, immutable (`Money`, `Quantity`, `Totals`, `OrderItem`).
-- **Aggregate / aggregate root:** a group of objects changed as one unit. Outside code talks only to the root (`Cart` → its `CartItem`s).
-- **Invariant:** a rule that must always be true ("a product appears once per cart"). The aggregate guarantees it.
-- **Repository:** loads and saves a whole aggregate, and hides the database.
-- **Application service:** one method per use case. It handles transactions, not rules.
-- **Read model:** a simple query for screens that only read data (`ProductListQuery`).
-
-## Known compromises (fixed in stage 4)
-
-- **`assignId()` is public**, so the DB can give auto-increment ids. Strict DDD: generate ids before saving.
-- **The domain imports across modules** (`Ordering` uses `Cart\CartItem`, `Payment` uses `Ordering\Order`). Strict DDD: modules talk through ids, events or application services.
-- **Checkout changes 3 aggregates in one transaction.** Strict DDD prefers one per transaction, plus **domain events** (e.g. `OrderPlaced` → reserve stock).
-- **No Domain / Application / Infrastructure / UI layers** inside each module yet. Controllers and PDO classes sit next to entities.
-- **`version` lives in the entities.** It's a persistence detail visible in the domain.
-- **Fake auth and fake payment** still remain, along with N+1 queries on `GET /orders`, no pagination, coupons or idempotency keys.
+- **Synchronous event handlers in one transaction.** This is simple and strongly consistent: if stock is missing, the order is rolled back. The price is that modules still run together. **Next step:** a relay publishes `outbox_events` to RabbitMQ, handlers become async, and failures are handled with compensating actions (saga).
+- **The outbox has no relay worker yet.** Events are stored but never sent.
+- **The re-entrant transaction manager** lets Payment's use case call Ordering's use case inside one transaction. With separate services this becomes a saga.
+- **Unused sequence numbers** (e.g. when adding a product that's already in the cart). Gaps in ids are normal (PostgreSQL sequences have them too).
+- **More files and indirection.** That's worth it for a large team and domain, but overkill for a small CRUD app.
+- **Still open:** fake auth, fake payment (→ webhook), N+1 on `GET /orders`, no pagination, coupons or idempotency keys.

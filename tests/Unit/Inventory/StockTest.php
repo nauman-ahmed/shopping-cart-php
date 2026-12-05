@@ -4,27 +4,32 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Inventory;
 
-use App\Inventory\InsufficientStock;
-use App\Inventory\Stock;
-use App\Shared\Quantity;
+use App\Inventory\Domain\InsufficientStock;
+use App\Inventory\Domain\Stock;
+use App\Shared\Domain\ProductId;
+use App\Shared\Domain\Quantity;
 use LogicException;
 use PHPUnit\Framework\TestCase;
 
 final class StockTest extends TestCase
 {
+    private function stock(int $available, int $reserved = 0): Stock
+    {
+        return new Stock(new ProductId(102), $available, $reserved, 0);
+    }
+
     public function testReserveMovesUnitsFromAvailableToReserved(): void
     {
-        $stock = new Stock(101, available: 10, reserved: 0, sold: 0, version: 1);
+        $stock = $this->stock(available: 10);
 
         $stock->reserve(new Quantity(2));
 
-        self::assertSame(8, $stock->available());
-        self::assertSame(2, $stock->reserved());
+        self::assertSame([8, 2], [$stock->available(), $stock->reserved()]);
     }
 
     public function testCannotReserveMoreThanAvailable(): void
     {
-        $stock = new Stock(102, available: 1, reserved: 0, sold: 0, version: 1);
+        $stock = $this->stock(available: 1);
 
         try {
             $stock->reserve(new Quantity(2));
@@ -37,7 +42,7 @@ final class StockTest extends TestCase
 
     public function testConfirmSaleMovesReservedToSold(): void
     {
-        $stock = new Stock(101, available: 8, reserved: 2, sold: 0, version: 1);
+        $stock = $this->stock(available: 8, reserved: 2);
 
         $stock->confirmSale(new Quantity(2));
 
@@ -46,7 +51,7 @@ final class StockTest extends TestCase
 
     public function testReleaseGivesUnitsBack(): void
     {
-        $stock = new Stock(101, available: 8, reserved: 2, sold: 0, version: 1);
+        $stock = $this->stock(available: 8, reserved: 2);
 
         $stock->release(new Quantity(2));
 
@@ -56,6 +61,6 @@ final class StockTest extends TestCase
     public function testCannotReleaseMoreThanReserved(): void
     {
         $this->expectException(LogicException::class);
-        (new Stock(101, available: 10, reserved: 0, sold: 0, version: 1))->release(new Quantity(1));
+        $this->stock(available: 10)->release(new Quantity(1));
     }
 }

@@ -22,7 +22,7 @@ CREATE TABLE inventory (
 );
 
 CREATE TABLE carts (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    id      INTEGER PRIMARY KEY, -- from id_sequences
     user_id INTEGER NOT NULL REFERENCES users (id),
     status  TEXT    NOT NULL CHECK (status IN ('ACTIVE', 'CHECKED_OUT'))
 );
@@ -30,7 +30,7 @@ CREATE TABLE carts (
 CREATE UNIQUE INDEX idx_one_active_cart ON carts (user_id) WHERE status = 'ACTIVE';
 
 CREATE TABLE cart_items (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         INTEGER PRIMARY KEY, -- from id_sequences
     cart_id    INTEGER NOT NULL REFERENCES carts (id),
     product_id INTEGER NOT NULL REFERENCES products (id),
     quantity   INTEGER NOT NULL CHECK (quantity > 0),
@@ -38,14 +38,14 @@ CREATE TABLE cart_items (
 );
 
 CREATE TABLE orders (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         INTEGER PRIMARY KEY, -- from id_sequences
     user_id    INTEGER NOT NULL REFERENCES users (id),
     subtotal   INTEGER NOT NULL,
     shipping   INTEGER NOT NULL,
     total      INTEGER NOT NULL,
     status     TEXT    NOT NULL CHECK (status IN ('PENDING_PAYMENT', 'CONFIRMED', 'CANCELLED')),
     created_at TEXT    NOT NULL,
-    version    INTEGER NOT NULL DEFAULT 1 -- optimistic locking
+    version    INTEGER NOT NULL DEFAULT 1 -- optimistic locking (tracked by the repository, not the entity)
 );
 CREATE INDEX idx_orders_user ON orders (user_id, created_at);
 
@@ -59,12 +59,29 @@ CREATE TABLE order_items (
 );
 
 CREATE TABLE payments (
-    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    id         INTEGER PRIMARY KEY, -- from id_sequences
     order_id   INTEGER NOT NULL REFERENCES orders (id),
     amount     INTEGER NOT NULL,
     status     TEXT    NOT NULL CHECK (status IN ('SUCCEEDED', 'FAILED')),
     created_at TEXT    NOT NULL
 );
+
+-- ids are handed out BEFORE insert (like PostgreSQL sequences), see IdSequence
+CREATE TABLE id_sequences (
+    name       TEXT    PRIMARY KEY,
+    last_value INTEGER NOT NULL
+);
+INSERT INTO id_sequences (name, last_value) VALUES ('carts', 0), ('cart_items', 0), ('orders', 0), ('payments', 0);
+
+-- transactional outbox: domain events saved in the same transaction as the change
+CREATE TABLE outbox_events (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_name   TEXT NOT NULL,
+    payload      TEXT NOT NULL, -- JSON
+    occurred_at  TEXT NOT NULL,
+    published_at TEXT           -- NULL = not yet sent to the message queue
+);
+CREATE INDEX idx_outbox_unpublished ON outbox_events (published_at, id);
 
 -- demo data
 INSERT INTO users (id, name) VALUES (25, 'Anna'), (26, 'Ben');

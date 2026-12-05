@@ -54,6 +54,17 @@ final readonly class Request
         return $value;
     }
 
+    /** Reads a required id (positive integer) from the JSON body. */
+    public function idField(string $key): int
+    {
+        $value = $this->intField($key);
+        if ($value <= 0) {
+            throw HttpException::invalidInput("$key must be a positive integer");
+        }
+
+        return $value;
+    }
+
     public function boolField(string $key, bool $default): bool
     {
         $value = $this->body[$key] ?? $default;
