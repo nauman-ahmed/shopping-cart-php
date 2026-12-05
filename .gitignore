@@ -1,2 +1,4 @@
 shop.sqlite
 .DS_Store
+vendor/
+.phpunit.cache/
