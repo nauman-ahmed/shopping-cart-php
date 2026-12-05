@@ -80,6 +80,7 @@
 <p>The checkout writes about six times: inventory, order, order items, cart. If the third write fails, the first two stay in the database. Stock is reserved, but no complete order exists. The fix is to wrap all writes in one <strong>transaction</strong>: all or nothing (the <em>A</em> in ACID).</p>
 
 <h3>Problem 3: SQL built from strings (SQL injection)</h3>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a03">OWASP · A03 Injection</a></p>
 <code-ref tag="stage-1" path="index.php" from="} elseif ($method == 'GET' && $path == '/cart') {" to="$cart = $db->query(&quot;SELECT * FROM carts WHERE user_id = $userId AND status = 'ACTIVE'&quot;)->fetch();" note="<code>$userId</code> comes directly from the <code>X-User-Id</code> header, which anyone can set to anything."></code-ref>
 
 <div class="tryit"><span class="label">Try it: SQL injection in your own app</span>
@@ -95,14 +96,17 @@ curl -H 'X-User-Id: 25 OR 1=1' localhost:8000/orders
 </div>
 
 <h3>Problem 4: no ownership check</h3>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a01">OWASP · A01 Broken Access Control</a></p>
 <code-ref tag="stage-1" path="index.php" from="// BUG ON PURPOSE" to="$db->exec(&quot;UPDATE cart_items SET quantity = &quot;"></code-ref>
 <p>The query looks for the item by id only. Ben can change Anna's cart by guessing item ids. This is called <strong>IDOR</strong> (Insecure Direct Object Reference), part of “Broken Access Control”, number 1 in the OWASP Top 10.</p>
 
 <h3>Problem 5: the client decides the payment</h3>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a04">OWASP · A04 Insecure Design</a><a class="ptag owasp" href="#p-owasp-a08">OWASP · A08 Data Integrity</a></p>
 <code-ref tag="stage-1" path="index.php" from="$ok = $body['succeed'] ?? true;" to="$db->exec(&quot;UPDATE orders SET status = 'CONFIRMED'"></code-ref>
 <p>The browser says “I paid”, and we believe it. In real life only the <strong>payment provider</strong> can say that, through a <strong>signed webhook</strong>. We keep this fake through all stages to stay small, but you must be able to say why it is wrong.</p>
 
 <h2>All 14 smells</h2>
+<p class="tags"><a class="ptag solid" href="#p-solid-s">SOLID · S (broken)</a><a class="ptag owasp" href="#p-owasp-a05">OWASP · A05 Misconfiguration</a></p>
 <p class="small">Each one is fixed in a later stage. The number in the last column tells you where.</p>
 <table class="compact">
   <tr><th>#</th><th>Smell</th><th>Risk</th><th>Fixed in</th></tr>

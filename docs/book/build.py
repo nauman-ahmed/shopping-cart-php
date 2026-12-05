@@ -97,7 +97,10 @@ def slug(text: str) -> str:
 def assemble(page_numbers: dict[str, int] | None) -> str:
     parts = [p.read_text() for p in sorted((BOOK / "chapters").glob("*.html"))]
     body = "\n".join(parts)
-    body = re.sub(r"<code-ref ([^>]*)></code-ref>", lambda m: render_code({k: html.unescape(v) for k, v in ATTR.findall(m.group(1))}), body)
+    # attributes are matched as name="value" pairs, so a ">" inside a value (e.g. "->" or a <code> note) is fine
+    body = re.sub(r'<code-ref((?:\s+\w+="[^"]*")*)\s*></code-ref>', lambda m: render_code({k: html.unescape(v) for k, v in ATTR.findall(m.group(1))}), body)
+    if "<code-ref" in body:
+        sys.exit("Unprocessed <code-ref> left in the book: " + body[body.index("<code-ref"):][:200])
     body = render_inline_code_blocks(body)
 
     # give every h1/h2 an id and collect the table of contents

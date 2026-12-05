@@ -1,0 +1,139 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-0">Chapter 8</span>
+  <h1 toc="8 · SOLID, patterns, OWASP">SOLID, patterns and OWASP in this codebase</h1>
+  <p class="lead">Your cheatsheet explains the theory. This chapter is the proof: where each principle appears in your own code, what stage 1 did wrong, and the gaps you should name before a reviewer does.</p>
+</div>
+<div class="meta">
+  <b>How to use</b>The coloured tags in chapters 2–6 link here. On Monday, read this chapter in one go and say every green box out loud.
+  <b>Interview questions it answers</b>“Explain SOLID with an example from your code.” “Which patterns have you used?” “How did you handle security?”
+  <b>Time</b>about 40 minutes
+</div>
+</section>
+
+<h2>SOLID: one example each, before and after</h2>
+<p>SOLID is five rules for classes that stay easy to change. The table is the short version. The sections below show the code.</p>
+<table class="compact">
+  <tr><th style="width:36mm">Principle</th><th>Stage 1 broke it like this</th><th>Fixed in</th><th>Where to look</th></tr>
+  <tr><td><a href="#p-solid-s"><strong>S</strong> · Single responsibility</a></td><td>one file does routing, SQL, rules and JSON</td><td>Stage 2</td><td>Controller / Service / Repository; <code>ExceptionMapper</code></td></tr>
+  <tr><td><a href="#p-solid-o"><strong>O</strong> · Open/closed</a></td><td>every new feature means editing the big if/elseif</td><td>Stage 4</td><td>event handlers: a new reaction is a new class</td></tr>
+  <tr><td><a href="#p-solid-l"><strong>L</strong> · Liskov substitution</a></td><td>no abstractions to substitute</td><td>Stage 3–4</td><td>PDO repository ↔ in-memory fake in tests</td></tr>
+  <tr><td><a href="#p-solid-i"><strong>I</strong> · Interface segregation</a></td><td>no interfaces at all</td><td>Stage 4</td><td>one-method ports: <code>ProductCatalog::exists()</code></td></tr>
+  <tr><td><a href="#p-solid-d"><strong>D</strong> · Dependency inversion</a></td><td>code talks to a global <code>$db</code></td><td>Stage 3 (DI already in 2)</td><td>repository interfaces in Domain, PDO in Infrastructure</td></tr>
+</table>
+
+<h3 id="p-solid-s">S · Single responsibility: “one reason to change”</h3>
+<p>A class should have <strong>one reason to change</strong>. In stage 1, <code>index.php</code> changed for a new URL, a new SQL column, a new price rule <em>and</em> a new JSON field. In stage 2, each of those lives in its own class: a new JSON field touches only a controller, a new price rule only <code>PriceCalculator</code>. In stage 3, <code>ExceptionMapper</code> has exactly one job: “which domain error means which HTTP status”.</p>
+<div class="warn"><span class="label">Common mistake</span>
+<p>SRP does not mean “one method per class”. It means one <em>reason to change</em>, often stated as “one actor who asks for changes”. <code>Cart</code> has many methods but one reason to change: the cart rules.</p></div>
+
+<h3 id="p-solid-o">O · Open/closed: “add, don't edit”</h3>
+<p>Open for <strong>extension</strong>, closed for <strong>modification</strong>. In stage 4, “send an email when an order is confirmed” is a <strong>new handler class</strong> plus one subscription line in the composition root. <code>Order</code>, <code>CheckoutService</code> and <code>OrderPaymentService</code> stay untouched (Exercise 4.1 proves it). Stage 3 needed an edit to <code>CheckoutService</code> for the same feature.</p>
+<p class="small muted">Honest note: <code>ExceptionMapper::MAP</code> is <em>not</em> fully open/closed. A new domain exception needs a new line there. That's a deliberate trade-off: one readable table beats a clever plugin system.</p>
+
+<h3 id="p-solid-l">L · Liskov substitution: “a subtype must keep the promise”</h3>
+<p>Any implementation of an interface must be usable wherever the interface is expected, <strong>without surprises</strong>. <code>CheckoutService</code> works the same with <code>PdoOrderRepository</code> in production and with the in-memory fake in <code>CheckoutServiceTest</code>. That's why the test means something.</p>
+<pre class="php">
+// a fake that BREAKS Liskov: same signature, different promise
+public function save(Order $order): void
+{
+    if ($order->items() === []) {
+        return;            // silently ignores the save: callers think the order is stored
+    }
+    throw new \LogicException('not implemented');   // or: throws where the real one never does
+}
+</pre>
+<p>The signature matches, so PHP is happy, but the <strong>behaviour</strong> breaks what callers rely on. LSP is about behaviour, not only types.</p>
+
+<h3 id="p-solid-i">I · Interface segregation: “small, client-shaped interfaces”</h3>
+<code-ref tag="stage-4" path="src/Cart/Application/Port/ProductCatalog.php" from="interface ProductCatalog" to="^}"></code-ref>
+<p>The Cart module needs one thing from the catalog: “does this product exist?”. So its port has <strong>one method</strong>, defined by the <em>client</em> (Cart), not by the provider (Catalog). A big <code>CatalogApi</code> with 15 methods would force every fake and every adapter to implement 14 methods nobody uses. The same goes for <code>CheckoutSource</code> (1 method) and Payment's <code>Orders</code> port (3 methods).</p>
+
+<h3 id="p-solid-d">D · Dependency inversion: “depend on abstractions you own”</h3>
+<p>High-level code (the rules) must not depend on low-level code (PDO). <strong>Both</strong> depend on an abstraction, and the abstraction belongs to the high level. Watch how the project got there:</p>
+<code-ref tag="stage-2" path="src/Service/CheckoutService.php" from="public function __construct(" to="^    }" note="Stage 2: dependency <strong>injection</strong> yes, dependency <strong>inversion</strong> no. These are concrete classes (<code>App\Repository\CartRepository</code> contains the SQL), so the service still depends on PDO code."></code-ref>
+<code-ref tag="stage-5" path="config/services.yaml" from="App\Cart\Domain\CartRepository:" to="App\Cart\Application\Port\ProductCatalog:" note="Stage 3+: the interface lives in <code>Cart\Domain</code> and the PDO class in <code>Cart\Infrastructure</code>. The arrow now points from Infrastructure <em>into</em> the Domain."></code-ref>
+<div class="say"><span class="label">Say it in English: “Explain SOLID with an example from your code”</span>
+<p>“The clearest one in my project is dependency inversion. The Cart domain defines a <code>CartRepository</code> interface, and the PDO implementation lives in Infrastructure, so the business rules don't know the database exists. That also gives me Liskov: in tests I swap in an in-memory fake and the service behaves the same. And for open/closed: adding an email after checkout is one new event handler, without touching the checkout code.”</p>
+</div>
+<div class="warn"><span class="label">DI is not DIP</span>
+<p>A classic interview trap. <strong>Dependency injection</strong> is a technique: pass dependencies in through the constructor. <strong>Dependency inversion</strong> is a principle: depend on abstractions owned by the higher level. Stage 2 had the first without the second.</p></div>
+
+<h2>Design patterns: used, and deliberately avoided</h2>
+<table class="compact">
+  <tr><th style="width:40mm">Pattern</th><th>Problem it solves</th><th style="width:70mm">In this project</th></tr>
+  <tr id="p-pat-front-controller"><td><strong>Front Controller</strong></td><td>one entry point for all requests</td><td><code>public/index.php</code> (stage 2+), the Symfony kernel (stage 5)</td></tr>
+  <tr id="p-pat-repository"><td><strong>Repository</strong></td><td>a collection-like API that hides storage</td><td>stage 2 per table; stage 3+ <strong>per aggregate</strong> behind an interface</td></tr>
+  <tr id="p-pat-di"><td><strong>Dependency Injection + Composition Root</strong></td><td>objects get their collaborators from outside; wiring in one place</td><td>hand-made Kernel (stage 2–4), <code>services.yaml</code> + autowiring (stage 5)</td></tr>
+  <tr id="p-pat-factory"><td><strong>Factory Method</strong> (named constructors)</td><td>creation with a clear name and rules</td><td><code>Money::eur()</code>, <code>Cart::open()</code>, <code>Order::place()</code>, <code>NotFoundException::product()</code></td></tr>
+  <tr id="p-pat-value-object"><td><strong>Value Object</strong></td><td>small immutable values that validate themselves</td><td><code>Money</code>, <code>Quantity</code>, <code>Totals</code>, typed ids</td></tr>
+  <tr id="p-pat-aggregate"><td><strong>Aggregate</strong> (DDD)</td><td>a consistency boundary with one entry point</td><td><code>Cart</code>, <code>Order</code>, <code>Stock</code></td></tr>
+  <tr id="p-pat-state"><td><strong>State machine</strong></td><td>only allowed transitions between states</td><td><code>OrderStatus::canTransitionTo()</code>. Table-driven, simpler than the GoF State pattern (no class per state)</td></tr>
+  <tr id="p-pat-adapter"><td><strong>Adapter</strong> / Ports and Adapters</td><td>make one interface fit another</td><td><code>CatalogProductAdapter</code>, <code>CartCheckoutSource</code>, <code>OrderingAdapter</code>, <code>MessengerEventBus</code></td></tr>
+  <tr id="p-pat-acl"><td><strong>Anti-Corruption Layer</strong> (DDD)</td><td>keep another module's model out of yours</td><td><code>CartCheckoutSource</code>: Cart's view → Ordering's <code>CheckoutLine</code></td></tr>
+  <tr id="p-pat-observer"><td><strong>Observer</strong> / Publish-Subscribe</td><td>notify many listeners without knowing them</td><td>domain events: <code>OrderPlaced</code> → Inventory + Cart handlers</td></tr>
+  <tr id="p-pat-outbox"><td><strong>Transactional Outbox</strong></td><td>save a change and its message atomically</td><td><code>outbox_events</code> table (relay not built yet)</td></tr>
+  <tr id="p-pat-optimistic"><td><strong>Optimistic Offline Lock</strong></td><td>detect concurrent changes without long locks</td><td><code>version</code> column; <code>VersionTracker</code> (stage 4)</td></tr>
+  <tr id="p-pat-dto"><td><strong>DTO</strong> / Read model (CQRS)</td><td>data-only objects across boundaries; fast reads</td><td><code>AddCartItemRequest</code>, <code>CartView</code>, <code>OrderView</code>, <code>SqlCartQuery</code></td></tr>
+</table>
+<code-ref tag="stage-4" path="src/Cart/Infrastructure/CatalogProductAdapter.php" from="public function exists" to="^    }" note="The Adapter pattern in its smallest form: Cart's interface (<code>exists()</code>) on the outside, Catalog's repository on the inside."></code-ref>
+
+<h3 id="p-pat-avoided">Deliberately avoided, and why</h3>
+<div class="two">
+<div>
+<p><strong>Singleton</strong> (<code>Database::getInstance()</code>): a hidden global, hard to replace in tests, and dangerous in long-running workers. The container already gives <strong>one shared PDO</strong> per request, injected through constructors.</p>
+<pre class="php">
+// avoided: hidden dependency, can't be faked
+$stmt = Database::getInstance()->prepare('…');
+</pre>
+</div>
+<div>
+<p><strong>Active Record</strong> (<code>$order-&gt;save()</code> on the entity, like Laravel's Eloquent): it mixes database code into the business object, which would break the Domain layer rule. Repositories keep entities pure.</p>
+<p><strong>Strategy</strong> isn't in this project. Your best Strategy example is in <strong>php-warmup</strong>: <code>PremiumCalculator</code> interface + <code>HouseholdPremiumCalculator</code>. Use that one, and don't claim it here.</p>
+</div>
+</div>
+<div class="say"><span class="label">Say it in English: “Which design patterns have you used?”</span>
+<p>“Repository and Adapter the most: every module defines small ports, and adapters implement them with PDO or by calling another module. Value objects like Money, named constructors, and domain events with an outbox for reliable messaging. I avoided Singleton on purpose: the DI container gives me one shared instance without global state. For Strategy, my premium calculator in php-warmup is the clean example.”</p>
+</div>
+
+<h2>OWASP Top 10 (2021): what is covered, what is missing</h2>
+<p>The same 2021 list as your cheatsheet. Be ready to name the <strong>gaps</strong> yourself. That shows you understand the risks, not just the fixes.</p>
+<table class="compact">
+  <tr><th style="width:44mm">Risk</th><th>Status</th><th>In this project</th></tr>
+  <tr id="p-owasp-a01"><td><strong>A01</strong> Broken Access Control</td><td>✅ covered</td><td>stage 1 IDOR fixed: ownership in the SQL <code>WHERE</code> (stage 2), cart loaded by customer (stage 3+), 404 instead of 403 for others' items, payment only for your own order</td></tr>
+  <tr id="p-owasp-a02"><td><strong>A02</strong> Cryptographic Failures</td><td>➖ not in scope</td><td>no passwords or card data stored (card data stays with the payment provider); HTTPS belongs to the deployment</td></tr>
+  <tr id="p-owasp-a03"><td><strong>A03</strong> Injection</td><td>✅ covered</td><td><code>25 OR 1=1</code> worked in stage 1 → prepared statements everywhere (stage 2); id header must be a positive int; typed request DTOs (stage 5)</td></tr>
+  <tr id="p-owasp-a04"><td><strong>A04</strong> Insecure Design</td><td>⚠️ gap</td><td>the <strong>client decides the payment result</strong> (fake provider); no rate limit on checkout. Good: server-side prices, amount taken from the order, state machine against double payment</td></tr>
+  <tr id="p-owasp-a05"><td><strong>A05</strong> Security Misconfiguration</td><td>✅ mostly</td><td>stage 1 leaked <code>$e-&gt;getMessage()</code> → generic 500, details only in the log; <code>APP_ENV</code> / <code>APP_DEBUG</code>; secrets belong in <code>.env.local</code>, not git</td></tr>
+  <tr id="p-owasp-a06"><td><strong>A06</strong> Vulnerable Components</td><td>✅ checked</td><td><code>composer.lock</code> committed; Composer reported “No security vulnerability advisories found”. Next: <code>composer audit</code> in CI</td></tr>
+  <tr id="p-owasp-a07"><td><strong>A07</strong> Authentication Failures</td><td>⚠️ gap</td><td><code>X-User-Id</code> is <strong>fake auth</strong>: anyone can claim any id. Fix: Symfony Security + JWT; the <code>CurrentCustomerResolver</code> is the single place to change</td></tr>
+  <tr id="p-owasp-a08"><td><strong>A08</strong> Software &amp; Data Integrity</td><td>✅ partly</td><td>JSON only, never <code>unserialize()</code> of input. Missing: signed payment webhooks (HMAC), unique provider event id</td></tr>
+  <tr id="p-owasp-a09"><td><strong>A09</strong> Logging &amp; Monitoring</td><td>⚠️ gap</td><td>only unexpected errors are logged. Missing: logging access denials (401/403), failed payments, alerts</td></tr>
+  <tr id="p-owasp-a10"><td><strong>A10</strong> SSRF</td><td>➖ not yet relevant</td><td>the app calls no URLs today. Once it calls a payment provider: fixed provider host from config, never a URL from user input</td></tr>
+</table>
+<code-ref tag="stage-5" path="src/Http/CurrentCustomerResolver.php" from="// only a positive whole number" to="return [new CustomerId($id)];" note="Where A01, A03 and A07 meet: one class validates the id, checks the user exists, and is the single place to plug in real authentication."></code-ref>
+<div class="say"><span class="label">Say it in English: “How did you handle security?”</span>
+<p>“I started from a deliberately insecure version, so I could show the attacks working. <code>25 OR 1=1</code> in a header returned everyone's orders, and one user could change another user's cart. I fixed injection with prepared statements and access control with ownership checks in the queries, and errors no longer leak internals. The honest gaps are authentication, which is a fake header, and the payment result, which comes from the client. The next steps are Symfony Security with JWT, and a signed webhook from the payment provider.”</p>
+</div>
+
+<h2>Exercises</h2>
+<div class="exercise" id="ex-8-1"><span class="label">Exercise 8.1 · spot the violations</span>
+<p>Look at the stage-1 checkout code in Chapter 2. Name <strong>three SOLID principles</strong> it breaks, with one concrete line or fact each. <a href="#ans-8-1">Answer</a></p></div>
+<div class="exercise" id="ex-8-2"><span class="label">Exercise 8.2 · name the pattern</span>
+<p>Which pattern is each of these? (a) <code>Order::reconstitute()</code>, (b) <code>MessengerEventBus</code>, (c) <code>OrderView</code>, (d) <code>StockReservationHandler</code>, (e) <code>config/services.yaml</code>. <a href="#ans-8-2">Answer</a></p></div>
+<div class="exercise" id="ex-8-3"><span class="label">Exercise 8.3 · design securely</span>
+<p>You add <code>POST /webhooks/payments</code> for a real payment provider. Name the OWASP categories involved and one defence for each. <a href="#ans-8-3">Answer</a></p></div>
+
+<div class="summary">
+<h2 notoc>Chapter 8 in one page</h2>
+<div class="two">
+<div>
+<p><strong>SOLID:</strong> S = Controller/Service/Repository · O = new event handler, no edits · L = PDO repo ↔ fake · I = one-method ports · D = interfaces in Domain, PDO in Infrastructure. Trap: DI ≠ DIP.</p>
+<p><strong>Patterns:</strong> Repository, Adapter/ACL, DI + composition root, named constructors, Value Object, Aggregate, state machine, Observer, Outbox, Optimistic Lock, DTO/CQRS. Avoided: Singleton, Active Record. Strategy → php-warmup.</p>
+</div>
+<div>
+<p><strong>OWASP covered:</strong> A01 ownership checks · A03 prepared statements · A05 no leaking errors · A06 lock file + advisories · A08 JSON only.</p>
+<p><strong>OWASP gaps to name:</strong> A07 fake auth · A04 client decides payment, no rate limit · A09 thin logging · A08 webhook signatures · A10 once a provider is called.</p>
+</div>
+</div>
+</div>

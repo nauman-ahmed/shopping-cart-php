@@ -60,6 +60,7 @@ src/Http/       Request, Router, ExceptionMapper   (technical)</div>
 <p>Stage 2 asked “is this a controller or a repository?”. Stage 3 asks “<strong>which part of the business</strong> is this?”. To change carts you open one folder. In DDD language, these modules are small <strong>bounded contexts</strong>.</p>
 
 <h2>Value objects: Money and Quantity</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-value-object">Pattern · Value Object</a><a class="ptag pattern" href="#p-pat-factory">Pattern · Factory Method</a></p>
 <div class="two">
 <code-ref tag="stage-3" path="src/Shared/Quantity.php" from="final readonly class Quantity" to="^}"></code-ref>
 <div>
@@ -84,6 +85,7 @@ src/Http/       Request, Router, ExceptionMapper   (technical)</div>
 </div>
 
 <h2>Entities and aggregates</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-aggregate">Pattern · Aggregate</a></p>
 <p>An <strong>entity</strong> has an identity that stays while its data changes. Cart item 501 is still item 501 after its quantity goes from 2 to 5. Quick test: <em>“Does it matter <strong>which one</strong> it is?”</em> Yes means entity. No, only the value matters, means value object.</p>
 <p>An <strong>aggregate</strong> is a group of objects that change together as one unit. One of them is the <strong>aggregate root</strong>, the only door in. Outside code talks to <code>Cart</code>, never directly to a <code>CartItem</code>.</p>
 <code-ref tag="stage-3" path="src/Cart/Cart.php" from="public function addProduct(Product $product, Quantity $quantity): CartItem" to="^    }"></code-ref>
@@ -104,6 +106,7 @@ src/Http/       Request, Router, ExceptionMapper   (technical)</div>
 </div>
 
 <h2>The order state machine</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-state">Pattern · State machine</a><a class="ptag owasp" href="#p-owasp-a04">OWASP · A04 Insecure Design</a></p>
 <div class="two">
 <code-ref tag="stage-3" path="src/Ordering/OrderStatus.php" from="public function canTransitionTo" to="^    }"></code-ref>
 <code-ref tag="stage-3" path="src/Ordering/Order.php" from="private function transitionTo" to="^    }"></code-ref>
@@ -120,6 +123,7 @@ src/Http/       Request, Router, ExceptionMapper   (technical)</div>
 <p>Compare this with stage 2's checkout, which was about 40 lines of <code>if</code>s and SQL calls. Now you can read it like a story: load, ask the aggregates, save. The recipe of every application service is <strong>transaction → load → call a domain method → save</strong>.</p>
 
 <h2>Repositories: one per aggregate, behind an interface</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-repository">Pattern · Repository</a><a class="ptag solid" href="#p-solid-d">SOLID · D</a></p>
 <div class="two">
 <code-ref tag="stage-3" path="src/Cart/CartRepository.php" from="interface CartRepository" to="^}"></code-ref>
 <div>
@@ -141,6 +145,7 @@ src/Http/       Request, Router, ExceptionMapper   (technical)</div>
 </div>
 
 <h2>Optimistic locking replaces the atomic UPDATE</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-optimistic">Pattern · Optimistic Lock</a></p>
 <p>The new problem: the stock rule now lives in PHP. We load <code>Stock</code>, call <code>reserve()</code> in memory, and save. Two requests can both load “1 laptop” before either saves. The solution is a <code>version</code> column:</p>
 <code-ref tag="stage-3" path="src/Inventory/PdoStockRepository.php" from="public function save(Stock $stock): void" to="^    }"></code-ref>
 <table class="compact">
@@ -159,6 +164,7 @@ src/Http/       Request, Router, ExceptionMapper   (technical)</div>
 </div>
 
 <h2>Domain exceptions + one mapper</h2>
+<p class="tags"><a class="ptag solid" href="#p-solid-s">SOLID · S</a></p>
 <div class="two">
 <code-ref tag="stage-3" path="src/Inventory/InsufficientStock.php" from="final class InsufficientStock extends DomainException" to="^}"></code-ref>
 <code-ref tag="stage-3" path="src/Http/ExceptionMapper.php" from="private const array MAP = [" to="^    ];"></code-ref>
@@ -169,6 +175,7 @@ src/Http/       Request, Router, ExceptionMapper   (technical)</div>
 </div>
 
 <h2>Reads don't need aggregates (a first taste of CQRS)</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-dto">Pattern · DTO / Read model</a></p>
 <p><code>GET /products</code> uses <code>ProductListQuery</code>, a plain <code>SELECT … JOIN</code> that returns rows. Aggregates exist to <strong>protect rules when data changes</strong>. A read-only list changes nothing, so simple SQL is clearer and faster. Commands go through the domain model; queries may use simple SQL. That is the core idea of <strong>CQRS</strong> (Command Query Responsibility Segregation).</p>
 
 <h2>Tests without a database</h2>

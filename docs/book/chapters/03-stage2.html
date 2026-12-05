@@ -34,6 +34,7 @@
 <code-ref tag="stage-2" path="tests/bootstrap.php" from="$server = proc_open(" to="^);" note="PHPUnit starts <code>php -S</code> on a random port with a throw-away SQLite file. Each test's <code>setUp()</code> deletes that file, so every test starts with fresh demo data."></code-ref>
 
 <h2>Step 2: split by technical job</h2>
+<p class="tags"><a class="ptag solid" href="#p-solid-s">SOLID · S</a></p>
 <div class="two">
 <div class="flow">public/index.php      start the app
 src/Kernel.php        wiring + routes + errors
@@ -59,6 +60,7 @@ database/schema.sql   tables, constraints, demo data</div>
 </div>
 
 <h3>Following one request: POST /checkout</h3>
+<p class="tags"><a class="ptag pattern" href="#p-pat-front-controller">Pattern · Front Controller</a></p>
 <code-ref tag="stage-2" path="public/index.php" from="use App\Database\Database;" note="The entry point is 4 lines. Everything else is a class, loaded automatically by Composer."></code-ref>
 
 <div class="two">
@@ -77,6 +79,7 @@ database/schema.sql   tables, constraints, demo data</div>
 <code-ref tag="stage-2" path="src/Controller/CheckoutController.php" from="public function checkout(Request $request): JsonResponse" to="^    }" note="A <strong>thin controller</strong>: no if-statements, no SQL. It reads the user, calls the service, and turns cents into euros for the JSON."></code-ref>
 
 <h2>Dependency injection, by hand</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-di">Pattern · DI + Composition Root</a><a class="ptag solid" href="#p-solid-d">SOLID · D (not yet: DI ≠ DIP)</a></p>
 <code-ref tag="stage-2" path="src/Kernel.php" from="$transactions = new TransactionManager($pdo);" to="$payment = new PaymentController(new PaymentService("></code-ref>
 <p>A class <strong>receives</strong> what it needs through its constructor. It never creates its own dependencies, and it never uses a global <code>$db</code>. This is <strong>dependency injection (DI)</strong>. The Kernel is the only place that calls <code>new</code> for services. That place is called the <strong>composition root</strong>.</p>
 <ul>
@@ -131,6 +134,7 @@ final class CheckoutService
 </div>
 
 <h3>Fix 4: prepared statements and ownership checks</h3>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a03">OWASP · A03 Injection</a><a class="ptag owasp" href="#p-owasp-a01">OWASP · A01 Broken Access Control</a></p>
 <code-ref tag="stage-2" path="src/Repository/CartRepository.php" from="public function findItemForUser" to="^    }"></code-ref>
 <ul>
   <li><strong>Prepared statement:</strong> the SQL and the values travel <strong>separately</strong>. The database never reads a value as SQL, so <code>25 OR 1=1</code> is just a strange string.</li>
@@ -139,6 +143,7 @@ final class CheckoutService
 <code-ref tag="stage-2" path="src/Http/Request.php" from="private static function parseUserId" to="^    }" note="Second layer of protection: the header must be a positive whole number, or the user counts as “not logged in”."></code-ref>
 
 <h2>Exceptions: throw deep, catch once</h2>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a05">OWASP · A05 Misconfiguration</a><a class="ptag pattern" href="#p-pat-factory">Pattern · Factory Method</a></p>
 <p>This was one of your weak spots in interview 1. Read this section twice.</p>
 <div class="flow">RuntimeException                  (PHP built-in)
  └─ ApiException                   abstract: errorCode, message, details, statusCode()

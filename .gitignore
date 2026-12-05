@@ -5,3 +5,4 @@ vendor/
 /var/
 .env.local
 .env.*.local
+/docs/book/build/

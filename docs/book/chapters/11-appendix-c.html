@@ -131,6 +131,15 @@ framework:
 <div class="answer" id="ans-5-3"><b>5.3</b>
 <p>Symfony's default for a payload that fails validation or has wrong types is <strong>422</strong>. The API has returned <strong>400 INVALID_INPUT</strong> since stage 1, and the end-to-end tests check it. Without the option, the refactor would have changed the API. The tests would have caught it.</p></div>
 
+<div class="answer" id="ans-8-1"><b>8.1</b>
+<p><strong>S</strong>: one file changes for every reason: a new URL, a SQL column, a price rule or a JSON field. <strong>D</strong>: every route uses the global <code>$db</code> and raw SQL directly; nothing can be swapped or faked. <strong>O</strong>: a new reaction to checkout (an email, an invoice) means editing the checkout block itself. Also acceptable: <strong>I/L</strong> can't even apply, because there are no interfaces to segregate or substitute.</p></div>
+
+<div class="answer" id="ans-8-2"><b>8.2</b>
+<p>(a) <code>Order::reconstitute()</code>: a <strong>named constructor</strong> (Factory Method), used by the repository to rebuild an aggregate. (b) <code>MessengerEventBus</code>: an <strong>Adapter</strong>, our <code>EventBus</code> port implemented with Symfony Messenger. (c) <code>OrderView</code>: a <strong>DTO</strong> / read model (CQRS). (d) <code>StockReservationHandler</code>: an <strong>Observer</strong> (subscriber) of Ordering's events. (e) <code>config/services.yaml</code>: the <strong>composition root</strong> for dependency injection.</p></div>
+
+<div class="answer" id="ans-8-3"><b>8.3</b>
+<p><strong>A08 Integrity</strong>: verify the provider's HMAC signature over the raw body, with a timing-safe compare (<code>hash_equals()</code>); reject old timestamps against replay. <strong>A04 Insecure Design</strong>: process each provider event id only once (unique constraint), and check that amount, currency and order match. <strong>A01 Access Control</strong>: the endpoint has no user login, so the signature <em>is</em> the access control; never accept the order id from the payload without matching it to a stored payment. <strong>A09 Logging</strong>: log rejected signatures and mismatches. <strong>A05 Misconfiguration</strong>: the webhook secret comes from an environment variable, never from git.</p></div>
+
 <h2>Glossary</h2>
 <table class="compact">
   <tr><th style="width:44mm">Term</th><th>Meaning, in one line</th></tr>

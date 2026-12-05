@@ -146,3 +146,11 @@ tr { break-inside: avoid; }
 ol.toc { columns: 3; column-gap: 8mm; font-size: 8.6pt; }
 ol.toc .toc1 { margin-top: 1.4mm; }
 ol.toc a { padding: 0.35mm 0; }
+
+/* ---------- principle tags (link to chapter 8) */
+.tags { display: flex; flex-wrap: wrap; gap: 1.4mm; margin: -1mm 0 2.6mm; break-before: avoid; }
+.ptag { font: 600 7.4pt/1 -apple-system, "Helvetica Neue", sans-serif; padding: 1mm 1.9mm; border-radius: 1.2mm; letter-spacing: 0.01em; }
+.ptag.solid { background: #ede9fe; color: #5b21b6; }
+.ptag.pattern { background: #e0f2fe; color: #075985; }
+.ptag.owasp { background: #fee2e2; color: #991b1b; }
+.tags { break-after: avoid; }

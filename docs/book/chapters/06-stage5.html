@@ -42,6 +42,7 @@
 </div>
 
 <h2>The service container: services.yaml</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-di">Pattern · DI + Composition Root</a><a class="ptag solid" href="#p-solid-d">SOLID · D</a><a class="ptag pattern" href="#p-pat-avoided">Avoided · Singleton</a></p>
 <code-ref tag="stage-5" path="config/services.yaml" from="services:" to="- '../src/*/UI/Request/'"></code-ref>
 <ul>
   <li><strong>autowire</strong>: Symfony reads each constructor's parameter types and injects matching services. This replaces about 30 <code>new</code> calls.</li>
@@ -61,6 +62,7 @@ bin/console lint:container
 </div>
 
 <h2>Controllers with attributes</h2>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a03">OWASP · A03 Injection</a><a class="ptag pattern" href="#p-pat-dto">Pattern · DTO / Read model</a></p>
 <code-ref tag="stage-5" path="src/Cart/UI/CartController.php" from="#[Route('/items', name: 'cart_add_item', methods: ['POST'])]" to="^    }"></code-ref>
 <code-ref tag="stage-5" path="src/Cart/UI/Request/AddCartItemRequest.php" from="final readonly class AddCartItemRequest" to="^}"></code-ref>
 <p>Symfony fills each argument through an <strong>argument value resolver</strong>:</p>
@@ -79,14 +81,17 @@ bin/console lint:container
 </div>
 
 <h2>Authentication as an argument: the value resolver</h2>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a01">OWASP · A01 Broken Access Control</a><a class="ptag owasp" href="#p-owasp-a07">OWASP · A07 Authentication</a></p>
 <code-ref tag="stage-5" path="src/Http/CurrentCustomerResolver.php" from="public function resolve(" to="^    }"></code-ref>
 <p>Any controller argument typed <code>CustomerId</code> is filled from the header, or the request stops with 401. A route without a <code>CustomerId</code> argument (<code>GET /products</code>) is public automatically. This is still fake auth: the real version is <strong>Symfony Security with a JWT authenticator</strong>, and this resolver would then read the logged-in user.</p>
 
 <h2>One place for errors: the exception listener</h2>
+<p class="tags"><a class="ptag owasp" href="#p-owasp-a05">OWASP · A05 Misconfiguration</a><a class="ptag solid" href="#p-solid-s">SOLID · S</a></p>
 <code-ref tag="stage-5" path="src/Http/ExceptionListener.php" from="public function __invoke(ExceptionEvent $event): void" to="^    }"></code-ref>
 <p>Symfony dispatches <code>kernel.exception</code> whenever a controller throws. Our listener keeps the JSON format identical to all earlier stages: domain exceptions go through the <code>ExceptionMapper</code>, Symfony HTTP exceptions keep their status (404 unknown route, 405 wrong method, 401, 400), and everything else is logged and becomes a generic 500.</p>
 
 <h2>Domain events on Symfony Messenger</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-observer">Pattern · Observer</a><a class="ptag pattern" href="#p-pat-adapter">Pattern · Adapter</a></p>
 <code-ref tag="stage-5" path="src/Shared/Infrastructure/MessengerEventBus.php" from="public function publish(DomainEvent ...$events): void" to="^    }"></code-ref>
 <code-ref tag="stage-5" path="config/services.yaml" from="App\Inventory\Application\EventHandler\StockReservationHandler:" note="Handlers are registered with tags in YAML, <strong>not</strong> with <code>#[AsMessageHandler]</code>, so the Application layer stays free of Symfony."></code-ref>
 <ul>

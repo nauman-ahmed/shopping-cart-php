@@ -59,11 +59,13 @@
 </div>
 
 <h3>Ports and adapters (anti-corruption layer)</h3>
+<p class="tags"><a class="ptag solid" href="#p-solid-i">SOLID · I</a><a class="ptag solid" href="#p-solid-d">SOLID · D</a><a class="ptag pattern" href="#p-pat-adapter">Pattern · Adapter</a><a class="ptag pattern" href="#p-pat-acl">Pattern · Anti-Corruption Layer</a></p>
 <code-ref tag="stage-4" path="src/Ordering/Application/Port/CheckoutSource.php" from="interface CheckoutSource" to="^}" note="Owned by <strong>Ordering</strong>, written in Ordering's words. Ordering never sees a Cart class."></code-ref>
 <code-ref tag="stage-4" path="src/Ordering/Infrastructure/CartCheckoutSource.php" from="public function linesFor" to="^    }" note="The adapter translates Cart's view into Ordering's <code>CheckoutLine</code>. If the Cart team renames a field, only this class changes."></code-ref>
 <p>The same pattern is used for <strong>Cart → Catalog</strong> (<code>ProductCatalog</code> port) and <strong>Payment → Ordering</strong> (<code>Orders</code> port). In tests, a port can be replaced by a five-line fake.</p>
 
 <h2>Domain events</h2>
+<p class="tags"><a class="ptag solid" href="#p-solid-o">SOLID · O</a><a class="ptag pattern" href="#p-pat-observer">Pattern · Observer</a></p>
 <p>An event is <strong>something that happened</strong>, named in the past tense: <code>OrderPlaced</code>, <code>OrderConfirmed</code>, <code>OrderCancelled</code>. It flows in three steps.</p>
 <h3>1. The aggregate records it</h3>
 <code-ref tag="stage-4" path="src/Ordering/Domain/Order.php" from="public static function place(" to="^    }"></code-ref>
@@ -86,6 +88,7 @@
 </div>
 
 <h2>The transactional outbox</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-outbox">Pattern · Transactional Outbox</a></p>
 <code-ref tag="stage-4" path="src/Shared/Infrastructure/SynchronousEventBus.php" from="public function publish(DomainEvent ...$events): void" to="^    }"></code-ref>
 <p>Every event is also stored in <code>outbox_events</code>, <strong>in the same transaction</strong> as the business change. The problem it solves: after an order is confirmed, you want a message on RabbitMQ for the email, invoice and fulfilment. But:</p>
 <ul>
@@ -112,6 +115,7 @@
 </div>
 
 <h2>Ids before saving, versions out of the domain</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-optimistic">Pattern · Optimistic Lock</a></p>
 <code-ref tag="stage-4" path="src/Shared/Infrastructure/IdSequence.php" from="public function next(string $name): int" to="^    }"></code-ref>
 <p>Stage 3 created a cart with <code>id = null</code> and called <code>assignId()</code> after the INSERT. Now: <code>Cart::open($this-&gt;carts-&gt;nextIdentity(), $customerId)</code>. The object is <strong>complete from birth</strong>, the id can go into an event before saving, and <code>save()</code> becomes a simple upsert (<code>INSERT … ON CONFLICT DO UPDATE</code>). This is the same idea as PostgreSQL's <code>nextval()</code>. Side effect: gaps in ids, which is normal.</p>
 <code-ref tag="stage-4" path="src/Shared/Infrastructure/VersionTracker.php" from="final class VersionTracker" to="^}"></code-ref>
@@ -121,6 +125,7 @@
 </div>
 
 <h2>CQRS: commands return ids, queries return views</h2>
+<p class="tags"><a class="ptag pattern" href="#p-pat-dto">Pattern · DTO / Read model</a></p>
 <code-ref tag="stage-4" path="src/Cart/UI/CartController.php" from="public function addItem(Request $request): JsonResponse" to="^    }"></code-ref>
 <ul>
   <li><strong>Command</strong> (write) goes through aggregates and returns nothing or an id: <code>addItem()</code> returns the <code>itemId</code>.</li>
@@ -133,6 +138,7 @@
 <p>Payment's use case calls Ordering's use case, and both call <code>run()</code>. One PDO connection can't open two transactions, so the inner call simply <strong>joins</strong> the outer one. Only the outermost call commits or rolls back.</p>
 
 <h2>Tests that strict DDD makes possible</h2>
+<p class="tags"><a class="ptag solid" href="#p-solid-l">SOLID · L</a></p>
 <code-ref tag="stage-4" path="tests/Unit/Ordering/CheckoutServiceTest.php" from="public function testPlacesOrderAndPublishesOrderPlaced" to="^    }" note="An <strong>application</strong> test: every port is an in-memory fake (anonymous classes). No database, no Cart module, no Inventory module."></code-ref>
 <div class="syntax"><span class="label">anonymous classes and references</span>
 <p><code>new class ($lines) implements CheckoutSource { … }</code> creates a one-off class inline, perfect for test fakes. In the test, <code>private array &amp;$saved</code> receives an array <strong>by reference</strong>, so what the fake saves is visible to the test. See Appendix A for value vs reference.</p>
