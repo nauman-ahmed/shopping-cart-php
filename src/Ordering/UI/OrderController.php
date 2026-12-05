@@ -4,22 +4,26 @@ declare(strict_types=1);
 
 namespace App\Ordering\UI;
 
-use App\Http\JsonResponse;
 use App\Http\MoneyFormatter;
-use App\Http\Request;
 use App\Ordering\Application\Query\OrderQueries;
 use App\Ordering\Application\Query\OrderView;
 use App\Ordering\Domain\OrderItem;
 use App\Shared\Domain\CustomerId;
 use App\Shared\Domain\OrderId;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpKernel\Attribute\AsController;
+use Symfony\Component\Routing\Attribute\Route;
 
+#[AsController]
+#[Route('/orders')]
 final class OrderController
 {
     public function __construct(private readonly OrderQueries $orders)
     {
     }
 
-    public function list(Request $request): JsonResponse
+    #[Route('', name: 'orders_list', methods: ['GET'])]
+    public function list(CustomerId $customer): JsonResponse
     {
         $orders = array_map(
             static fn (OrderView $o): array => [
@@ -28,18 +32,18 @@ final class OrderController
                 'status' => $o->status,
                 'created_at' => $o->createdAt->format('c'),
             ],
-            $this->orders->listForCustomer(new CustomerId($request->userId())),
+            $this->orders->listForCustomer($customer),
         );
 
-        return new JsonResponse(200, ['data' => $orders]);
+        return new JsonResponse(['data' => $orders]);
     }
 
-    /** @param array{id: int} $params */
-    public function show(Request $request, array $params): JsonResponse
+    #[Route('/{id}', name: 'orders_show', requirements: ['id' => '[1-9]\d*'], methods: ['GET'])]
+    public function show(CustomerId $customer, int $id): JsonResponse
     {
-        $order = $this->orders->getForCustomer(new CustomerId($request->userId()), new OrderId($params['id']));
+        $order = $this->orders->getForCustomer($customer, new OrderId($id));
 
-        return new JsonResponse(200, [
+        return new JsonResponse([
             'id' => $order->id,
             'status' => $order->status,
             // snake_case keys kept from stage 1 so existing clients don't break

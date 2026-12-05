@@ -40,11 +40,10 @@ final class ExceptionMapper
         ConcurrencyConflict::class => [409, 'CONCURRENT_MODIFICATION'],
     ];
 
-    public function toResponse(DomainException $e): JsonResponse
+    /** @return array{int, string} [status, error code] */
+    public function map(DomainException $e): array
     {
         // a business rule we forgot to map is still a client-side problem, not a crash
-        [$status, $code] = self::MAP[$e::class] ?? [422, 'BUSINESS_RULE_VIOLATION'];
-
-        return JsonResponse::error($status, $code, $e->getMessage(), $e->context());
+        return self::MAP[$e::class] ?? [422, 'BUSINESS_RULE_VIOLATION'];
     }
 }

@@ -1,0 +1,12 @@
+# Domain events go through Symfony Messenger.
+# No transport is configured, so every event is handled SYNCHRONOUSLY, inside the
+# current database transaction (same behaviour as stage 4).
+# To go async later: add a transport (e.g. RabbitMQ or Doctrine) and route the event classes to it.
+framework:
+    messenger:
+        default_bus: event.bus
+        buses:
+            event.bus:
+                default_middleware:
+                    enabled: true
+                    allow_no_handlers: true # an event nobody listens to is fine

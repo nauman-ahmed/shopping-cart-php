@@ -20,6 +20,9 @@ use PHPUnit\Framework\TestCase;
  *  2. Application never imports Infrastructure, UI or Http.
  *  3. A module's Domain/Application may use another module only through its
  *     published events (Domain\Event). Everything else goes through ports + adapters.
+ *  4. Domain and Application never import the framework (Symfony) or a database library.
+ *     Symfony lives only in UI, Infrastructure, Http and config/. Replacing the framework
+ *     would not touch a single business class.
  */
 final class LayerDependencyTest extends TestCase
 {
@@ -56,7 +59,14 @@ final class LayerDependencyTest extends TestCase
     private function isAllowed(string $module, string $layer, string $import): bool
     {
         if (!str_starts_with($import, 'App\\')) {
-            return !in_array($import, ['PDO', 'PDOStatement'], true); // PHP built-ins are fine, except the database
+            // PHP built-ins (DateTimeImmutable, LogicException...) are fine; frameworks and the database are not
+            foreach (['Symfony\\', 'Doctrine\\', 'Psr\\'] as $framework) {
+                if (str_starts_with($import, $framework)) {
+                    return false;
+                }
+            }
+
+            return !in_array($import, ['PDO', 'PDOStatement'], true);
         }
         if (str_starts_with($import, 'App\\Shared\\Domain\\')) {
             return true;

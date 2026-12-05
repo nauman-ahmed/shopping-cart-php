@@ -8,34 +8,45 @@ use App\Cart\Application\CartService;
 use App\Cart\Application\Query\CartItemView;
 use App\Cart\Application\Query\CartQuery;
 use App\Cart\Domain\CartItemId;
-use App\Http\JsonResponse;
+use App\Cart\UI\Request\AddCartItemRequest;
+use App\Cart\UI\Request\ChangeQuantityRequest;
 use App\Http\MoneyFormatter;
-use App\Http\Request;
 use App\Shared\Domain\CustomerId;
 use App\Shared\Domain\ProductId;
 use App\Shared\Domain\Quantity;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Attribute\AsController;
+use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
+use Symfony\Component\Routing\Attribute\Route;
 
 /**
- * UI layer: turns HTTP into commands/queries and results into JSON.
- * Pattern for writes: run the command, then read the result back through the query side.
+ * UI layer: HTTP -> command/query -> JSON. Symfony gives us:
+ *   CustomerId $customer      from CurrentCustomerResolver (X-User-Id header, else 401)
+ *   int $id                   from the URL, only positive numbers match the route
+ *   #[MapRequestPayload] DTO  JSON body -> typed object (wrong types -> 400)
  */
+#[AsController]
+#[Route('/cart')]
 final class CartController
 {
+    private const string ID = '[1-9]\d*';
+
     public function __construct(
         private readonly CartService $commands,
         private readonly CartQuery $queries,
     ) {
     }
 
-    public function show(Request $request): JsonResponse
+    #[Route('', name: 'cart_show', methods: ['GET'])]
+    public function show(CustomerId $customer): JsonResponse
     {
-        $customer = new CustomerId($request->userId());
         $this->commands->openCart($customer);
         $cart = $this->queries->activeCartOf($customer) ?? throw new RuntimeException('Cart was just opened');
         $totals = $cart->totals();
 
-        return new JsonResponse(200, [
+        return new JsonResponse([
             'cartId' => $cart->cartId,
             'items' => array_map(self::item(...), $cart->items),
             'subtotal' => MoneyFormatter::euros($totals->subtotal),
@@ -45,38 +56,41 @@ final class CartController
         ]);
     }
 
-    public function addItem(Request $request): JsonResponse
-    {
-        $customer = new CustomerId($request->userId());
-        $quantity = new Quantity($request->intField('quantity'));
-        $result = $this->commands->addItem($customer, new ProductId($request->idField('productId')), $quantity);
+    #[Route('/items', name: 'cart_add_item', methods: ['POST'])]
+    public function addItem(
+        CustomerId $customer,
+        #[MapRequestPayload(validationFailedStatusCode: 400)] AddCartItemRequest $body,
+    ): JsonResponse {
+        $result = $this->commands->addItem($customer, new ProductId($body->productId), new Quantity($body->quantity));
 
-        return new JsonResponse($result['created'] ? 201 : 200, $this->itemResponse($customer, $result['itemId']->value));
+        return new JsonResponse($this->itemResponse($customer, $result['itemId']->value), $result['created'] ? 201 : 200);
     }
 
-    /** @param array{id: int} $params */
-    public function changeQuantity(Request $request, array $params): JsonResponse
-    {
-        $customer = new CustomerId($request->userId());
-        $quantity = new Quantity($request->intField('quantity'));
-        $this->commands->changeQuantity($customer, new CartItemId($params['id']), $quantity);
+    #[Route('/items/{id}', name: 'cart_change_quantity', requirements: ['id' => self::ID], methods: ['PATCH'])]
+    public function changeQuantity(
+        CustomerId $customer,
+        int $id,
+        #[MapRequestPayload(validationFailedStatusCode: 400)] ChangeQuantityRequest $body,
+    ): JsonResponse {
+        $this->commands->changeQuantity($customer, new CartItemId($id), new Quantity($body->quantity));
 
-        return new JsonResponse(200, $this->itemResponse($customer, $params['id']));
+        return new JsonResponse($this->itemResponse($customer, $id));
     }
 
-    /** @param array{id: int} $params */
-    public function removeItem(Request $request, array $params): JsonResponse
+    #[Route('/items/{id}', name: 'cart_remove_item', requirements: ['id' => self::ID], methods: ['DELETE'])]
+    public function removeItem(CustomerId $customer, int $id): Response
     {
-        $this->commands->removeItem(new CustomerId($request->userId()), new CartItemId($params['id']));
+        $this->commands->removeItem($customer, new CartItemId($id));
 
-        return JsonResponse::noContent();
+        return new Response(status: Response::HTTP_NO_CONTENT);
     }
 
-    public function clear(Request $request): JsonResponse
+    #[Route('/items', name: 'cart_clear', methods: ['DELETE'])]
+    public function clear(CustomerId $customer): Response
     {
-        $this->commands->clear(new CustomerId($request->userId()));
+        $this->commands->clear($customer);
 
-        return JsonResponse::noContent();
+        return new Response(status: Response::HTTP_NO_CONTENT);
     }
 
     /** @return array<string, mixed> */

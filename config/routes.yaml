@@ -1,0 +1,4 @@
+# Routes come from the #[Route] attributes on the controllers in src/*/UI/.
+# List them with:  bin/console debug:router
+controllers:
+    resource: routing.controllers

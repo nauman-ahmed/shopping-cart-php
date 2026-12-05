@@ -2,3 +2,6 @@ shop.sqlite
 .DS_Store
 vendor/
 .phpunit.cache/
+/var/
+.env.local
+.env.*.local

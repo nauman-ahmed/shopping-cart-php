@@ -1,16 +1,12 @@
 <?php
 
-declare(strict_types=1);
-
-// The only entry point. All it does is start the app.
+// Front controller. Symfony Runtime reads .env, boots the Kernel and sends the response.
 // Run:  php -S localhost:8000 public/index.php
 
-use App\Http\Request;
 use App\Kernel;
-use App\Shared\Infrastructure\Database;
 
-require dirname(__DIR__) . '/vendor/autoload.php';
+require_once dirname(__DIR__) . '/vendor/autoload_runtime.php';
 
-$pdo = Database::connect(getenv('DB_PATH') ?: dirname(__DIR__) . '/shop.sqlite');
-
-(new Kernel($pdo))->handle(Request::fromGlobals())->send();
+return static function (array $context) {
+    return new Kernel($context['APP_ENV'], (bool) $context['APP_DEBUG']);
+};

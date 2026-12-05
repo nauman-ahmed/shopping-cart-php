@@ -4,32 +4,39 @@ declare(strict_types=1);
 
 namespace App\Payment\UI;
 
-use App\Http\JsonResponse;
-use App\Http\Request;
 use App\Payment\Application\PaymentService;
+use App\Payment\UI\Request\PayRequest;
 use App\Shared\Domain\CustomerId;
 use App\Shared\Domain\OrderId;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpKernel\Attribute\AsController;
+use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
+use Symfony\Component\Routing\Attribute\Route;
 
+#[AsController]
 final class PaymentController
 {
     public function __construct(private readonly PaymentService $payments)
     {
     }
 
-    /** @param array{id: int} $params */
-    public function pay(Request $request, array $params): JsonResponse
-    {
-        $orderId = new OrderId($params['id']);
+    #[Route('/orders/{id}/payments', name: 'order_pay', requirements: ['id' => '[1-9]\d*'], methods: ['POST'])]
+    public function pay(
+        CustomerId $customer,
+        int $id,
+        #[MapRequestPayload(validationFailedStatusCode: 400)] ?PayRequest $body = null, // empty body = succeed
+    ): JsonResponse {
+        $orderId = new OrderId($id);
         ['payment' => $payment, 'orderStatus' => $orderStatus] = $this->payments->pay(
-            new CustomerId($request->userId()),
+            $customer,
             $orderId,
-            $request->boolField('succeed', true),
+            $body->succeed ?? true,
         );
 
-        return new JsonResponse(201, [
+        return new JsonResponse([
             'orderId' => $orderId->value,
             'paymentStatus' => $payment->status->value,
             'orderStatus' => $orderStatus,
-        ]);
+        ], JsonResponse::HTTP_CREATED);
     }
 }

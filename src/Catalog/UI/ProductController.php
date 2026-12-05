@@ -6,19 +6,23 @@ namespace App\Catalog\UI;
 
 use App\Catalog\Application\Query\ProductCatalogQuery;
 use App\Catalog\Application\Query\ProductListItem;
-use App\Http\JsonResponse;
 use App\Http\MoneyFormatter;
-use App\Http\Request;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpKernel\Attribute\AsController;
+use Symfony\Component\Routing\Attribute\Route;
 
+#[AsController]
 final class ProductController
 {
     public function __construct(private readonly ProductCatalogQuery $products)
     {
     }
 
-    public function list(Request $request): JsonResponse
+    /** Public: no CustomerId argument, so no login is needed. */
+    #[Route('/products', name: 'products_list', methods: ['GET'])]
+    public function list(): JsonResponse
     {
-        return new JsonResponse(200, array_map(
+        return new JsonResponse(array_map(
             static fn (ProductListItem $p): array => [
                 'id' => $p->id,
                 'name' => $p->name,

@@ -1,0 +1,65 @@
+# Replaces the hand-written wiring of the stage-4 Kernel.
+# Symfony builds every object (autowiring); this file only says what it can't guess:
+#   - which adapter implements which port/interface
+#   - which handler reacts to which domain event
+#
+# Inspect the result with:  bin/console debug:container --show-arguments App\\Ordering\\Application\\CheckoutService
+
+services:
+    _defaults:
+        autowire: true      # constructor arguments are injected by type
+        autoconfigure: true # controllers, value resolvers, listeners are registered automatically
+
+    App\:
+        resource: '../src/'
+        exclude:
+            - '../src/Kernel.php'
+            # Domain objects are created with "new" by the code, never by the container
+            - '../src/*/Domain/'
+            # data-only DTOs, also created with "new"
+            - '../src/*/Application/Query/*View.php'
+            - '../src/Catalog/Application/Query/ProductListItem.php'
+            - '../src/Ordering/Application/Port/CheckoutLine.php'
+            - '../src/Payment/Application/Port/PayableOrder.php'
+            - '../src/*/UI/Request/'
+
+    # ---------------------------------------------------------------- database
+    PDO:
+        class: PDO
+        factory: ['App\Shared\Infrastructure\Database', 'connect']
+        arguments: ['%env(resolve:DB_PATH)%']
+
+    # ---------------------------------------------------------------- ports -> adapters
+    # The Domain/Application layers ask for an interface; this is where we decide the implementation.
+    # Swapping SQLite for PostgreSQL or a fake for tests = change one line here.
+
+    App\Shared\Application\TransactionManager: '@App\Shared\Infrastructure\PdoTransactionManager'
+    App\Shared\Application\EventBus: '@App\Shared\Infrastructure\MessengerEventBus'
+
+    App\Catalog\Domain\ProductRepository: '@App\Catalog\Infrastructure\PdoProductRepository'
+    App\Catalog\Application\Query\ProductCatalogQuery: '@App\Catalog\Infrastructure\SqlProductCatalogQuery'
+
+    App\Cart\Domain\CartRepository: '@App\Cart\Infrastructure\PdoCartRepository'
+    App\Cart\Application\Query\CartQuery: '@App\Cart\Infrastructure\SqlCartQuery'
+    App\Cart\Application\Port\ProductCatalog: '@App\Cart\Infrastructure\CatalogProductAdapter'
+
+    App\Inventory\Domain\StockRepository: '@App\Inventory\Infrastructure\PdoStockRepository'
+
+    App\Ordering\Domain\OrderRepository: '@App\Ordering\Infrastructure\PdoOrderRepository'
+    App\Ordering\Application\Port\CheckoutSource: '@App\Ordering\Infrastructure\CartCheckoutSource'
+
+    App\Payment\Domain\PaymentRepository: '@App\Payment\Infrastructure\PdoPaymentRepository'
+    App\Payment\Application\Port\Orders: '@App\Payment\Infrastructure\OrderingAdapter'
+
+    # ---------------------------------------------------------------- event handlers
+    # Configured HERE (not with #[AsMessageHandler]) so the Application layer stays free of Symfony.
+
+    App\Inventory\Application\EventHandler\StockReservationHandler:
+        tags:
+            - { name: messenger.message_handler, bus: event.bus, handles: App\Ordering\Domain\Event\OrderPlaced, method: onOrderPlaced, priority: 10 }
+            - { name: messenger.message_handler, bus: event.bus, handles: App\Ordering\Domain\Event\OrderConfirmed, method: onOrderConfirmed }
+            - { name: messenger.message_handler, bus: event.bus, handles: App\Ordering\Domain\Event\OrderCancelled, method: onOrderCancelled }
+
+    App\Cart\Application\EventHandler\CheckOutCartWhenOrderPlaced:
+        tags:
+            - { name: messenger.message_handler, bus: event.bus, handles: App\Ordering\Domain\Event\OrderPlaced }

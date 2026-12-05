@@ -15,11 +15,12 @@ $port = 8800 + random_int(0, 99);
 $dbPath = sys_get_temp_dir() . "/shop-test-$port.sqlite";
 
 $server = proc_open(
-    [PHP_BINARY, '-S', "127.0.0.1:$port", $entry],
+    // EGPCS: also put real env vars into $_ENV, where Symfony looks for them (php -S hides them otherwise)
+    [PHP_BINARY, '-d', 'variables_order=EGPCS', '-S', "127.0.0.1:$port", $entry],
     [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
     $pipes,
     $root,
-    ['DB_PATH' => $dbPath] + getenv(),
+    ['DB_PATH' => $dbPath, 'APP_ENV' => 'test', 'APP_DEBUG' => '0'] + getenv(),
 );
 
 // wait until the server accepts connections (max 5 seconds)
