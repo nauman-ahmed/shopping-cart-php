@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit;
 
-use App\Exception\NotFoundException;
+use App\Http\HttpException;
 use App\Http\JsonResponse;
 use App\Http\Router;
 use PHPUnit\Framework\TestCase;
@@ -27,7 +27,7 @@ final class RouterTest extends TestCase
         $router = new Router();
         $router->add('GET', '/cart', static fn () => new JsonResponse(200));
 
-        $this->expectException(NotFoundException::class);
+        $this->expectException(HttpException::class);
         $router->match('POST', '/cart');
     }
 
@@ -36,7 +36,7 @@ final class RouterTest extends TestCase
         $router = new Router();
         $router->add('GET', '/orders/{id}', static fn () => new JsonResponse(200));
 
-        $this->expectException(NotFoundException::class);
+        $this->expectException(HttpException::class);
         $router->match('GET', '/orders/abc');
     }
 }

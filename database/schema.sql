@@ -17,7 +17,8 @@ CREATE TABLE inventory (
     product_id INTEGER PRIMARY KEY REFERENCES products (id),
     available  INTEGER NOT NULL CHECK (available >= 0), -- last line of defence against overselling
     reserved   INTEGER NOT NULL DEFAULT 0 CHECK (reserved >= 0),
-    sold       INTEGER NOT NULL DEFAULT 0 CHECK (sold >= 0)
+    sold       INTEGER NOT NULL DEFAULT 0 CHECK (sold >= 0),
+    version    INTEGER NOT NULL DEFAULT 1 -- optimistic locking
 );
 
 CREATE TABLE carts (
@@ -43,7 +44,8 @@ CREATE TABLE orders (
     shipping   INTEGER NOT NULL,
     total      INTEGER NOT NULL,
     status     TEXT    NOT NULL CHECK (status IN ('PENDING_PAYMENT', 'CONFIRMED', 'CANCELLED')),
-    created_at TEXT    NOT NULL
+    created_at TEXT    NOT NULL,
+    version    INTEGER NOT NULL DEFAULT 1 -- optimistic locking
 );
 CREATE INDEX idx_orders_user ON orders (user_id, created_at);
 

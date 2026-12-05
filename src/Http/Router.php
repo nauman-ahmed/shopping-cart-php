@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use App\Exception\NotFoundException;
 use Closure;
 
 /**
@@ -46,6 +45,6 @@ final class Router
             }
         }
 
-        throw NotFoundException::route($method, $path);
+        throw HttpException::routeNotFound($method, $path);
     }
 }

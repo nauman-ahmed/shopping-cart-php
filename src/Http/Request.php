@@ -4,9 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use App\Exception\BadRequestException;
-use App\Exception\UnauthenticatedException;
-
 /**
  * Everything the app needs from one HTTP request, read once from PHP's globals.
  * Controllers use this instead of touching $_SERVER directly.
@@ -43,7 +40,7 @@ final readonly class Request
 
     public function userId(): int
     {
-        return $this->userId ?? throw UnauthenticatedException::missingUser();
+        return $this->userId ?? throw HttpException::unauthenticated();
     }
 
     /** Reads a required integer from the JSON body. */
@@ -51,7 +48,7 @@ final readonly class Request
     {
         $value = $this->body[$key] ?? null;
         if (!is_int($value)) {
-            throw BadRequestException::invalidInput("$key must be an integer");
+            throw HttpException::invalidInput("$key must be an integer");
         }
 
         return $value;
@@ -61,7 +58,7 @@ final readonly class Request
     {
         $value = $this->body[$key] ?? $default;
         if (!is_bool($value)) {
-            throw BadRequestException::invalidInput("$key must be true or false");
+            throw HttpException::invalidInput("$key must be true or false");
         }
 
         return $value;

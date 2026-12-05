@@ -3,8 +3,8 @@
 A practice project that grows step by step. Each stage is a git tag.
 
 1. **Messy PHP** (`stage-1`): everything in one `index.php`
-2. **Structured, clean code** ← *we are here*
-3. DDD lite
+2. **Structured, clean code** (`stage-2`): Controller / Service / Repository layers + tests
+3. **DDD lite** ← *we are here*
 4. Strict DDD
 5. Symfony
 
@@ -13,7 +13,7 @@ A practice project that grows step by step. Each stage is a git tag.
 ```bash
 composer install
 composer serve        # = php -S localhost:8000 public/index.php
-composer test         # 42 tests: unit + end-to-end
+composer test         # 66 tests: 33 unit + 33 end-to-end
 ```
 
 The SQLite file `shop.sqlite` is created the first time from `database/schema.sql`, with demo data. Delete it to reset.
@@ -22,7 +22,7 @@ The SQLite file `shop.sqlite` is created the first time from `database/schema.sq
 
 "Login" means sending the header `X-User-Id: 25`. The id must belong to an existing user.
 
-## Endpoints
+## Endpoints (unchanged since stage 1)
 
 | Method | Path | Status |
 |---|---|---|
@@ -37,53 +37,53 @@ The SQLite file `shop.sqlite` is created the first time from `database/schema.sq
 | GET | `/orders/{id}` | 200 / 403 / 404 |
 | POST | `/orders/{id}/payments` `{"succeed":true}` | 201 / 409 (fake provider) |
 
-## Structure (stage 2)
+New possible error: `409 CONCURRENT_MODIFICATION` when two requests change the same stock or order at the same moment (optimistic locking). The client can retry.
+
+## Structure (stage 3): organised by business area
 
 ```
-public/index.php        entry point: connect DB, build Kernel, handle request
 src/
-  Kernel.php            wires all objects by hand (manual DI) + routes + error handling
-  Http/                 Request, JsonResponse, Router, MoneyFormatter
-  Controller/           read the request -> call a service -> shape the JSON
-  Service/              business rules (no HTTP, no SQL)
-  Repository/           all SQL, always prepared statements
-  Database/             PDO connection + TransactionManager
-  Enum/                 CartStatus, OrderStatus, PaymentStatus
-  Exception/            ApiException + 400/401/403/404/409 subclasses
-database/schema.sql     tables, constraints, demo data
-tests/E2E/              real HTTP requests against the running app
-tests/Unit/             small, fast tests (price calculator, router, inventory SQL)
+  Shared/       Money, Quantity, Totals (value objects), DomainException, ConcurrencyConflict
+  Catalog/      Product (entity), ProductRepository (interface) + Pdo..., ProductListQuery (read model)
+  Cart/         Cart (aggregate root), CartItem, CartRepository + Pdo..., CartService, CartController
+  Inventory/    Stock (aggregate root), StockRepository + Pdo..., InsufficientStock
+  Ordering/     Order (aggregate root + state machine), OrderItem, CheckoutService, OrderService, controllers
+  Payment/      Payment, PaymentRepository + Pdo..., PaymentService, PaymentController
+  Http/         Request, JsonResponse, Router, HttpException, ExceptionMapper, MoneyFormatter
+  Identity/     UserRepository (only for the login check)
+  Database/     PDO connection + TransactionManager
+  Kernel.php    wires interfaces to implementations, routes, error handling
 ```
 
-**Request flow:** `index.php` → `Kernel::handle()` → `Router::match()` → auth check → `Controller` → `Service` → `Repository` → SQLite.
+## Stage 2 → stage 3
 
-Errors: a service throws, e.g., `ConflictException::insufficientStock(...)`. The Kernel catches every `ApiException` and turns it into JSON with the right status. Any other exception is logged and becomes a generic 500.
+| Stage 2 (clean code) | Stage 3 (DDD lite) |
+|---|---|
+| Folders by technical job | Folders by business area (module) |
+| Data = plain arrays, rules in services ("anemic model") | Rules **inside** objects: `$cart->addProduct()`, `$stock->reserve()`, `$order->confirmPayment()` |
+| Money = `int` | `Money` value object (immutable, no negatives, currency checked) |
+| `quantity > 0` checked in the service | `Quantity` value object: if you have one, it's valid |
+| Order status rules in SQL `WHERE` | State machine in `OrderStatus::canTransitionTo()` |
+| Repository per table, returns arrays | Repository per **aggregate**, returns objects; an **interface** + a PDO class |
+| Atomic `UPDATE ... WHERE available >= ?` | Rule checked in `Stock`, concurrency guarded by **optimistic locking** (`version` column) |
+| Exceptions named after HTTP (`ConflictException`) | Domain exceptions (`InsufficientStock`); `Http/ExceptionMapper` decides the status |
+| Services had the logic | Application services only coordinate: load → call domain method → save |
 
-## What stage 2 fixed
+## Key DDD words used here
 
-| Stage 1 smell | Fix | Where |
-|---|---|---|
-| One big file | Layers: Controller / Service / Repository | `src/` |
-| SQL built from strings (injection) | Prepared statements; user id must be a positive int | `Repository/*`, `Request::parseUserId()` |
-| Copy-paste | One `activeCartId()`, one `PriceCalculator`, one error format | `CartService`, `PriceCalculator`, `JsonResponse::fromException()` |
-| Magic strings | Backed enums | `Enum/` |
-| No transaction in checkout | `TransactionManager::run()` | `CheckoutService`, `PaymentService` |
-| Stock race (check-then-act) | Atomic `UPDATE ... WHERE available >= :qty` | `InventoryRepository::reserve()` |
-| Double payment race | Compare-and-set `UPDATE ... WHERE status = 'PENDING_PAYMENT'` | `OrderRepository::changeStatus()` |
-| No ownership check on cart items | Ownership is part of the SQL `WHERE` | `CartRepository::findItemForUser()` |
-| No DB constraints | `UNIQUE(cart_id, product_id)`, `CHECK (quantity > 0)`, `CHECK (available >= 0)`, one active cart per user, foreign keys | `database/schema.sql` |
-| 500 leaks internals | Log the details, send a generic message | `Kernel::handle()` |
-| No tests | 42 tests; 5 security tests fail on stage 1 and pass now | `tests/` |
+- **Entity:** has an identity that stays the same while its data changes (`Product`, `CartItem`).
+- **Value object:** no identity, compared by value, immutable (`Money`, `Quantity`, `Totals`, `OrderItem`).
+- **Aggregate / aggregate root:** a group of objects changed as one unit. Outside code talks only to the root (`Cart` → its `CartItem`s).
+- **Invariant:** a rule that must always be true ("a product appears once per cart"). The aggregate guarantees it.
+- **Repository:** loads and saves a whole aggregate, and hides the database.
+- **Application service:** one method per use case. It handles transactions, not rules.
+- **Read model:** a simple query for screens that only read data (`ProductListQuery`).
 
-The API is **unchanged**: the same URLs, JSON and status codes. The 28 end-to-end tests written against stage 1 pass without changes.
+## Known compromises (fixed in stage 4)
 
-## Still open (later stages)
-
-- **Fake auth** (`X-User-Id`) → JWT or session
-- **Fake payment** (the client says "succeed") → verified provider webhook
-- **Anemic model:** data lives in plain arrays and rules live in services → entities like `Cart` and `Order` with methods (stage 3)
-- **Money as `int`** → a `Money` value object (stage 3)
-- **Order status rules spread across SQL** → a state machine inside `Order` (stage 3/4)
-- **Exceptions named after HTTP** (`ConflictException`) → domain exceptions (`InsufficientStock`) mapped to HTTP in one place (stage 3)
-- **Inconsistent JSON keys** (`unit_price` vs `unitPrice`) → kept on purpose so clients don't break; fix with an API version
-- Coupons, idempotency keys, cart version (optimistic locking), reservation expiry, pagination
+- **`assignId()` is public**, so the DB can give auto-increment ids. Strict DDD: generate ids before saving.
+- **The domain imports across modules** (`Ordering` uses `Cart\CartItem`, `Payment` uses `Ordering\Order`). Strict DDD: modules talk through ids, events or application services.
+- **Checkout changes 3 aggregates in one transaction.** Strict DDD prefers one per transaction, plus **domain events** (e.g. `OrderPlaced` → reserve stock).
+- **No Domain / Application / Infrastructure / UI layers** inside each module yet. Controllers and PDO classes sit next to entities.
+- **`version` lives in the entities.** It's a persistence detail visible in the domain.
+- **Fake auth and fake payment** still remain, along with N+1 queries on `GET /orders`, no pagination, coupons or idempotency keys.

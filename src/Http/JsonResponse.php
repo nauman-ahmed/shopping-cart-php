@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace App\Http;
 
-use App\Exception\ApiException;
-
 /**
  * A status code + data. Nothing is sent until send() is called,
  * so controllers stay easy to test (they just return an object).
@@ -23,13 +21,10 @@ final readonly class JsonResponse
         return new self(204);
     }
 
-    public static function fromException(ApiException $e): self
+    /** @param array<string, mixed> $details */
+    public static function error(int $status, string $code, string $message, array $details = []): self
     {
-        return new self($e->statusCode(), [
-            'error' => $e->errorCode(),
-            'message' => $e->getMessage(),
-            ...$e->details(),
-        ]);
+        return new self($status, ['error' => $code, 'message' => $message, ...$details]);
     }
 
     public function send(): void
