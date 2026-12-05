@@ -1,0 +1,171 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-4">Stage 4 · Strict DDD</span>
+  <h1 toc="5 · Stage 4: Strict DDD">Walls between layers and modules</h1>
+  <p class="lead">Stage 3 put the rules inside objects. Stage 4 builds walls: four layers inside every module, and modules that only talk through ids, events and ports. A test checks the walls on every run.</p>
+</div>
+<div class="meta">
+  <b>Code</b><code>git checkout stage-4</code><br><code>composer install && vendor/bin/phpunit</code>
+  <b>Size</b>91 classes · ~3,280 lines · 132 tests
+  <b>You will learn</b>Domain / Application / Infrastructure / UI, the dependency rule, ports and adapters, domain events, transactional outbox, typed ids, ids before saving, CQRS, architecture tests.
+  <b>Time</b>about 80 minutes
+</div>
+</section>
+
+<div class="recall"><span class="label">Recall: stage 3</span>
+<ol>
+  <li>Entity or value object: <code>Money</code>? <code>CartItem</code>? Why?</li>
+  <li>What is an invariant? Name two of the Cart's.</li>
+  <li>Explain optimistic locking with the version column in four steps.</li>
+</ol>
+<p class="small muted">Answers: ① Money = value object (no identity, immutable); CartItem = entity (item 501 stays 501). ② A rule that must always be true: one line per product; quantity &gt; 0; no change after checkout; no empty checkout. ③ Load (v1) → change in memory → <code>UPDATE … WHERE version = 1</code> → 0 rows means someone else saved first, so 409.</p>
+</div>
+
+<div class="predict"><span class="label">Predict</span>
+<p>CHECK24 has 8 teams working on one product. In stage 3, <code>Ordering</code> imports <code>Cart\CartItem</code>, and <code>CheckoutService</code> changes Cart, Stock and Order directly. What happens when the Cart team renames a field in <code>CartItem</code>? And when someone wants to send an email after checkout?</p>
+</div>
+
+<h2>Four layers in every module</h2>
+<div class="flow">src/Cart/
+  Domain/          Cart, CartItem, CartId, rules, exceptions, CartRepository (interface)   → pure PHP
+  Application/     CartService (use cases), CartQuery, ports, event handlers
+  Infrastructure/  PdoCartRepository, SqlCartQuery, CatalogProductAdapter              → PDO, adapters
+  UI/              CartController                                                       → HTTP</div>
+<table class="compact">
+  <tr><th>Layer</th><th>Answers the question</th><th>May depend on</th></tr>
+  <tr><td><strong>Domain</strong></td><td>“What are the rules?”</td><td>its own Domain + <code>Shared/Domain</code>. Nothing else.</td></tr>
+  <tr><td><strong>Application</strong></td><td>“What steps make up this use case?”</td><td>Domain + ports (interfaces it defines)</td></tr>
+  <tr><td><strong>Infrastructure</strong></td><td>“How is it stored or connected?”</td><td>everything; it <em>implements</em> the interfaces</td></tr>
+  <tr><td><strong>UI</strong></td><td>“How does a request come in?”</td><td>Application</td></tr>
+</table>
+<div class="flow">UI  ──►  Application  ──►  Domain
+                               ▲
+         Infrastructure ───────┘   (implements Domain/Application interfaces)</div>
+<p><strong>Arrows point inwards, towards the business.</strong> The Domain depends on nothing, which is why you can test <code>Order</code> with plain <code>new</code>. The Domain saves data without knowing PDO by defining an interface (<code>CartRepository</code>), which Infrastructure implements. This is also called <strong>Hexagonal Architecture</strong> or <strong>Ports and Adapters</strong>.</p>
+
+<h2>Modules talk in only three ways</h2>
+<table class="compact">
+  <tr><th style="width:38mm">Way</th><th>What it is</th><th>Example</th></tr>
+  <tr><td><strong>1. Shared ids</strong></td><td>refer to another module's thing by id only</td><td><code>Payment</code> holds an <code>OrderId</code>, never an <code>Order</code></td></tr>
+  <tr><td><strong>2. Domain events</strong></td><td>“this happened”; anyone may react</td><td><code>OrderPlaced</code> → Inventory reserves stock</td></tr>
+  <tr><td><strong>3. Ports + adapters</strong></td><td>“I need X”, said in my own words</td><td>Ordering's <code>CheckoutSource</code>, implemented by an adapter that reads the Cart</td></tr>
+</table>
+
+<h3>Typed ids (shared kernel)</h3>
+<code-ref tag="stage-4" path="src/Shared/Domain/IntegerId.php" from="abstract readonly class IntegerId" to="^}"></code-ref>
+<p><code>final readonly class OrderId extends IntegerId {}</code> is a complete class. Now <code>$orders-&gt;find(new ProductId(101))</code> is a <code>TypeError</code>. With plain <code>int</code> it would <strong>silently</strong> find the wrong order. <code>Shared/Domain</code> (Money, Quantity, the ids) is the <strong>shared kernel</strong>: the small set of things every module agrees on.</p>
+<div class="syntax"><span class="label">abstract readonly, final constructor, static</span>
+<p>An <code>abstract</code> class can't be created with <code>new</code>; only subclasses can. <code>final public function __construct</code> means subclasses can't change the constructor, so every id validates the same way. <code>static::class</code> is the class that was <em>actually</em> called (<code>OrderId</code>); <code>self::class</code> would always be <code>IntegerId</code>. This is called <strong>late static binding</strong>.</p>
+</div>
+
+<h3>Ports and adapters (anti-corruption layer)</h3>
+<code-ref tag="stage-4" path="src/Ordering/Application/Port/CheckoutSource.php" from="interface CheckoutSource" to="^}" note="Owned by <strong>Ordering</strong>, written in Ordering's words. Ordering never sees a Cart class."></code-ref>
+<code-ref tag="stage-4" path="src/Ordering/Infrastructure/CartCheckoutSource.php" from="public function linesFor" to="^    }" note="The adapter translates Cart's view into Ordering's <code>CheckoutLine</code>. If the Cart team renames a field, only this class changes."></code-ref>
+<p>The same pattern is used for <strong>Cart → Catalog</strong> (<code>ProductCatalog</code> port) and <strong>Payment → Ordering</strong> (<code>Orders</code> port). In tests, a port can be replaced by a five-line fake.</p>
+
+<h2>Domain events</h2>
+<p>An event is <strong>something that happened</strong>, named in the past tense: <code>OrderPlaced</code>, <code>OrderConfirmed</code>, <code>OrderCancelled</code>. It flows in three steps.</p>
+<h3>1. The aggregate records it</h3>
+<code-ref tag="stage-4" path="src/Ordering/Domain/Order.php" from="public static function place(" to="^    }"></code-ref>
+<code-ref tag="stage-4" path="src/Shared/Domain/AggregateRoot.php" from="abstract class AggregateRoot" to="^}" note="The Order only <em>writes the event down</em>. It doesn't send anything, so the domain stays pure."></code-ref>
+<h3>2. The application service publishes it after saving</h3>
+<code-ref tag="stage-4" path="src/Ordering/Application/CheckoutService.php" from="return $this->transactions->run(function () use ($customerId): OrderId {" to="^        });"></code-ref>
+<h3>3. Handlers in other modules react</h3>
+<code-ref tag="stage-4" path="src/Kernel.php" from="// --- Who reacts to which event" to="$events->subscribe(OrderCancelled::class"></code-ref>
+<code-ref tag="stage-4" path="src/Inventory/Application/EventHandler/StockReservationHandler.php" from="public function onOrderPlaced" to="^    }"></code-ref>
+<table class="compact">
+  <tr><th>Stage 3 CheckoutService</th><th>Stage 4 CheckoutService</th></tr>
+  <tr><td>knows Cart, Stock and Order</td><td>knows <strong>only Order</strong></td></tr>
+  <tr><td>calls <code>$stock-&gt;reserve()</code> itself</td><td>announces “an order was placed”</td></tr>
+  <tr><td>“send an email” = edit checkout</td><td>“send an email” = <strong>one new handler</strong>; checkout unchanged (Open/Closed principle)</td></tr>
+</table>
+<p>Events carry <strong>only primitives</strong> (<code>int $orderId</code>, <code>array $lines</code>). They are a contract between modules and are stored as JSON, so consumers never need to import Ordering's classes.</p>
+
+<div class="syntax"><span class="label">variadics and spread</span>
+<p><code>function publish(DomainEvent ...$events)</code> accepts <strong>any number</strong> of arguments, collected into an array and each one type-checked. <code>$bus-&gt;publish(...$order-&gt;releaseEvents())</code> does the opposite: it <strong>spreads</strong> an array into separate arguments.</p>
+</div>
+
+<h2>The transactional outbox</h2>
+<code-ref tag="stage-4" path="src/Shared/Infrastructure/SynchronousEventBus.php" from="public function publish(DomainEvent ...$events): void" to="^    }"></code-ref>
+<p>Every event is also stored in <code>outbox_events</code>, <strong>in the same transaction</strong> as the business change. The problem it solves: after an order is confirmed, you want a message on RabbitMQ for the email, invoice and fulfilment. But:</p>
+<ul>
+  <li>Commit first, then the queue is down → order exists, and the email never goes out.</li>
+  <li>Send first, then the commit fails → email about an order that doesn't exist.</li>
+</ul>
+<p>With an outbox, the order <em>and</em> the event row are saved atomically. A separate <strong>relay</strong> sends unpublished rows to the queue and sets <code>published_at</code>, retrying on failure. Consumers must be <strong>idempotent</strong>, because a message may arrive twice. <em>Honest status:</em> the table and the atomic write are built; the relay is not.</p>
+
+<h2>Synchronous vs asynchronous: the key trade-off</h2>
+<div class="flow">POST /checkout
+ └ transaction
+    ├ save Order
+    ├ OrderPlaced → Inventory reserves  ← throws InsufficientStock
+    └ ROLLBACK everything               → 409, no order created</div>
+<table class="compact">
+  <tr><th></th><th>Synchronous (now)</th><th>Asynchronous (via queue)</th></tr>
+  <tr><td>consistency</td><td>strong: all or nothing</td><td>eventual: finishes a bit later</td></tr>
+  <tr><td>errors</td><td>an exception rolls back everything</td><td>compensating actions (<strong>saga</strong>)</td></tr>
+  <tr><td>modules</td><td>same process</td><td>can be separate services</td></tr>
+  <tr><td>complexity</td><td>low</td><td>high</td></tr>
+</table>
+<div class="say"><span class="label">Say it in English</span>
+<p>“Modules talk through events, so the code is decoupled. I run the handlers synchronously in one transaction because with one database that gives strong consistency for free. If Inventory became its own service, I'd make the handler asynchronous through the outbox and use a saga: if the reservation fails, cancel the order.”</p>
+</div>
+
+<h2>Ids before saving, versions out of the domain</h2>
+<code-ref tag="stage-4" path="src/Shared/Infrastructure/IdSequence.php" from="public function next(string $name): int" to="^    }"></code-ref>
+<p>Stage 3 created a cart with <code>id = null</code> and called <code>assignId()</code> after the INSERT. Now: <code>Cart::open($this-&gt;carts-&gt;nextIdentity(), $customerId)</code>. The object is <strong>complete from birth</strong>, the id can go into an event before saving, and <code>save()</code> becomes a simple upsert (<code>INSERT … ON CONFLICT DO UPDATE</code>). This is the same idea as PostgreSQL's <code>nextval()</code>. Side effect: gaps in ids, which is normal.</p>
+<code-ref tag="stage-4" path="src/Shared/Infrastructure/VersionTracker.php" from="final class VersionTracker" to="^}"></code-ref>
+<p>The repository remembers which version each <em>loaded object</em> had. <code>Stock</code> no longer knows that locking exists. Same behaviour as stage 3, with the database detail moved where it belongs.</p>
+<div class="syntax"><span class="label">WeakMap (PHP 8.0)</span>
+<p>A map whose <strong>keys are objects</strong>. When an object is no longer used anywhere, its entry disappears by itself: no memory leak, no cleanup code. Ideal for “extra data about an object” that the object itself shouldn't know.</p>
+</div>
+
+<h2>CQRS: commands return ids, queries return views</h2>
+<code-ref tag="stage-4" path="src/Cart/UI/CartController.php" from="public function addItem(Request $request): JsonResponse" to="^    }"></code-ref>
+<ul>
+  <li><strong>Command</strong> (write) goes through aggregates and returns nothing or an id: <code>addItem()</code> returns the <code>itemId</code>.</li>
+  <li><strong>Query</strong> (read) uses simple SQL read models and returns read-only DTOs (<code>CartItemView</code>, <code>OrderView</code>). A controller that received the <code>Order</code> aggregate could call <code>$order-&gt;cancel()</code> by mistake. A view can't.</li>
+  <li>The cart now stores <strong>only product id + quantity</strong>. Names and prices come fresh from the catalog when the cart is shown or checked out. A stale price is impossible.</li>
+</ul>
+
+<h2>Re-entrant transactions</h2>
+<code-ref tag="stage-4" path="src/Shared/Infrastructure/PdoTransactionManager.php" from="public function run(callable $work): mixed" to="return $work();"></code-ref>
+<p>Payment's use case calls Ordering's use case, and both call <code>run()</code>. One PDO connection can't open two transactions, so the inner call simply <strong>joins</strong> the outer one. Only the outermost call commits or rolls back.</p>
+
+<h2>Tests that strict DDD makes possible</h2>
+<code-ref tag="stage-4" path="tests/Unit/Ordering/CheckoutServiceTest.php" from="public function testPlacesOrderAndPublishesOrderPlaced" to="^    }" note="An <strong>application</strong> test: every port is an in-memory fake (anonymous classes). No database, no Cart module, no Inventory module."></code-ref>
+<div class="syntax"><span class="label">anonymous classes and references</span>
+<p><code>new class ($lines) implements CheckoutSource { … }</code> creates a one-off class inline, perfect for test fakes. In the test, <code>private array &amp;$saved</code> receives an array <strong>by reference</strong>, so what the fake saves is visible to the test. See Appendix A for value vs reference.</p>
+</div>
+<h3>The architecture test</h3>
+<code-ref tag="stage-4" path="tests/Unit/Architecture/LayerDependencyTest.php" from="private function isAllowed" to="^    }"></code-ref>
+<p>It reads every <code>use</code> line in Domain and Application and fails on a forbidden import. I proved it works by adding <code>use PDO;</code> and a Cart import to <code>Order</code>: the test failed, naming both. Rules written only in a README get broken in a few weeks; rules that fail in CI stay. In Symfony projects, <strong>Deptrac</strong> or <strong>PHPArch</strong> do the same job.</p>
+
+<div class="warn"><span class="label">Honest trade-offs</span>
+<ul>
+  <li><strong>91 files</strong> instead of 1. Worth it for 8 teams and a complex domain; overkill for a 10-endpoint CRUD app.</li>
+  <li>Handlers are <strong>synchronous</strong>; the outbox has <strong>no relay</strong> yet.</li>
+  <li>Re-entrant transactions across modules only work with one database. With separate services this becomes a saga.</li>
+</ul>
+</div>
+
+<h2>Exercises</h2>
+<div class="exercise" id="ex-4-1"><span class="label">Exercise 4.1 · add a reaction without touching checkout</span>
+<p>Create a <code>Notification</code> module with <code>Application/EventHandler/LogOrderConfirmation</code> that writes <code>"order 7 confirmed, €55.00"</code> with <code>error_log()</code> when <code>OrderConfirmed</code> happens. Register it in the stage-4 Kernel. Which existing files did you change? <a href="#ans-4-1">Answer</a></p></div>
+<div class="exercise" id="ex-4-2"><span class="label">Exercise 4.2 · which layer?</span>
+<p>(a) a class that calls the Stripe API; (b) the rule “orders over €1,000 need a manual check”; (c) the JSON shape of an order; (d) “send an email when an order is confirmed”. <a href="#ans-4-2">Answer</a></p></div>
+<div class="exercise" id="ex-4-3"><span class="label">Exercise 4.3 · extra</span>
+<p>Inventory's <strong>handler</strong> may import <code>Ordering\Domain\Event\OrderPlaced</code>, but Inventory's <strong>Domain</strong> may not. Why does the architecture test draw the line there? <a href="#ans-4-3">Answer</a></p></div>
+
+<div class="summary">
+<h2 notoc>Stage 4 in one page</h2>
+<div class="two">
+<div>
+<p><strong>Big ideas:</strong> Domain / Application / Infrastructure / UI · dependencies point inwards · modules share only ids, events, ports · ports + adapters (anti-corruption layer) · aggregates record events, services publish after save · transactional outbox · sync now, async + saga later · ids before saving · version tracked by the repository · CQRS (commands → ids, queries → views) · architecture test.</p>
+</div>
+<div>
+<p><strong>Syntax learned:</strong> abstract readonly class, <code>final</code> constructor, <code>static::class</code> (late static binding), variadics + spread, <code>WeakMap</code>, anonymous classes, by-reference properties, SQL <code>RETURNING</code> and <code>ON CONFLICT</code>.</p>
+<p><strong>Interview line:</strong> “Checkout changes only the Order and announces OrderPlaced. Inventory and Cart react. Adding an email is one new handler.”</p>
+</div>
+</div>
+</div>

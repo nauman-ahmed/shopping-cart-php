@@ -1,0 +1,192 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-0">Appendix C</span>
+  <h1 toc="C · Answers, glossary, syntax">Answers, glossary and syntax index</h1>
+  <p class="lead">Check your exercise answers, look up a word, or find where a PHP feature first appeared.</p>
+</div>
+<div class="meta">
+  <b>Tip</b>Try each exercise before reading its answer. A wrong attempt teaches more than a right answer you only read.
+</div>
+</section>
+
+<h2>Exercise answers</h2>
+
+<div class="answer" id="ans-1-1"><b>1.1</b>
+<p>#2 SQL from strings (<code>"… WHERE id = " . $m[1]</code>, and values interpolated into the INSERT), #5 no transaction (payment insert, order update and stock updates are separate), #9 the client decides success (<code>$body['succeed']</code>), #4 magic strings (<code>'PENDING_PAYMENT'</code>, <code>'CONFIRMED'</code>), and #10 no state machine (just an <code>if</code> on the status). Any two count.</p></div>
+
+<div class="answer" id="ans-1-2"><b>1.2</b>
+<p><code>(int)</code> turns anything into a number: <code>"5 OR 1=1"</code> becomes <code>5</code>, so no SQL can get in. <code>$userId</code> is never cast. It goes straight from the header into <code>"… user_id = $userId …"</code>. Casting is a weak defence, though: prepared statements are the real fix, because they work for every type, including strings.</p></div>
+
+<div class="answer" id="ans-1-3"><b>1.3</b>
+<p>The auth check runs <strong>before</strong> routing. Without a header, every path except <code>/products</code> gets 401, even paths that don't exist. Arguably that's slightly better security (it doesn't reveal which URLs exist), but it's confusing to debug. From stage 2 on, routing runs first, so an unknown path is always 404.</p></div>
+
+<div class="answer" id="ans-2-1"><b>2.1</b>
+<pre class="php">
+// test first (tests/E2E/CartTest.php)
+public function testDeleteUnknownItemReturns404(): void
+{
+    [$status, $body] = $this->request('DELETE', '/cart/items/999', self::ANNA);
+    self::assertSame(404, $status);
+    self::assertSame('ITEM_NOT_FOUND', $body['error']);
+}
+
+// CartRepository: return whether a row was deleted
+public function deleteItemForUser(int $itemId, int $userId): bool { /* … */ return $stmt->rowCount() === 1; }
+
+// CartService
+if (!$this->carts->deleteItemForUser($itemId, $userId)) {
+    throw NotFoundException::cartItem($itemId);
+}
+</pre>
+<p>You lose <strong>idempotency</strong>: the same DELETE sent twice now returns 204, then 404. That's acceptable, because many APIs do it and the server state is still the same after both calls. What makes DELETE idempotent is the <em>effect</em>, not the status code. The stage-2 code chose 204 always, which is simpler for clients that retry.</p></div>
+
+<div class="answer" id="ans-2-2"><b>2.2</b>
+<p>(a) Free shipping above €100 is a business rule, so <strong>service</strong> (<code>PriceCalculator</code>). (b) A JSON field alias is HTTP input shape, so <strong>controller</strong> / <code>Request</code>. (c) <code>SELECT … FOR UPDATE</code> is SQL, so <strong>repository</strong>.</p></div>
+
+<div class="answer" id="ans-2-3"><b>2.3</b>
+<p>Reading first would bring back the race: the number could change before the update. The atomic <code>reserve()</code> decides; <code>available()</code> afterwards only fills the error message. Even if that number is slightly stale, it can't cause overselling.</p></div>
+
+<div class="answer" id="ans-3-1"><b>3.1</b>
+<pre class="php">
+// Cart.php (stage 3)
+public const int MAX_UNITS_PER_PRODUCT = 10;
+
+public function addProduct(Product $product, Quantity $quantity): CartItem
+{
+    $this->assertActive();
+    $existing = $this->items[$product->id] ?? null;
+    $newQuantity = $existing ? $existing->quantity()->add($quantity) : $quantity;
+    $this->assertWithinLimit($newQuantity);           // check the TOTAL, not only the added part
+    // … unchanged …
+}
+
+public function changeQuantity(int $itemId, Quantity $quantity): CartItem
+{
+    $this->assertActive();
+    $this->assertWithinLimit($quantity);
+    // … unchanged …
+}
+
+private function assertWithinLimit(Quantity $quantity): void
+{
+    if ($quantity->isGreaterThan(self::MAX_UNITS_PER_PRODUCT)) {
+        throw new TooManyUnits(self::MAX_UNITS_PER_PRODUCT);  // extends DomainException
+    }
+}
+// ExceptionMapper: TooManyUnits::class => [400, 'TOO_MANY_UNITS'],
+
+// tests/Unit/Cart/CartTest.php
+public function testCannotExceedTenUnitsOfOneProduct(): void
+{
+    $cart = Cart::open(25);
+    $cart->addProduct($this->mouse, new Quantity(8));
+    $this->expectException(TooManyUnits::class);
+    $cart->addProduct($this->mouse, new Quantity(3)); // 8 + 3 = 11
+}
+</pre>
+<p>The key point: one private method, called from <strong>every</strong> method that can change a quantity. That's how an aggregate guarantees an invariant.</p></div>
+
+<div class="answer" id="ans-3-2"><b>3.2</b>
+<p>Shipping address: <strong>value object</strong> (two equal addresses are interchangeable). Payment attempt: <strong>entity</strong> (attempt 1 and attempt 2 are different, even with the same amount). Coupon code “XMAS10”: <strong>value object</strong> as a code, but the coupon with its usage limits is an entity. Email address: <strong>value object</strong>. Customer: <strong>entity</strong>.</p></div>
+
+<div class="answer" id="ans-3-3"><b>3.3</b>
+<p>If shipping goes from €5 to €7, recalculating would show old orders with €7 shipping and a total the customer never paid. The same goes for prices: that's why <code>order_items</code> stores <code>unit_price</code>. An order is a historical record. It must show what was true at purchase time.</p></div>
+
+<div class="answer" id="ans-4-1"><b>4.1</b>
+<pre class="php">
+// src/Notification/Application/EventHandler/LogOrderConfirmation.php  (new file)
+final class LogOrderConfirmation
+{
+    public function __invoke(OrderConfirmed $event): void
+    {
+        error_log(sprintf('order %d confirmed, €%.2f', $event->orderId, $event->totalCents / 100));
+    }
+}
+
+// src/Kernel.php (stage 4): one new line
+$events->subscribe(OrderConfirmed::class, new LogOrderConfirmation());
+</pre>
+<p>Changed files: the new handler and <strong>one line</strong> in the Kernel (the composition root). Nothing in Ordering, Payment or Inventory changed. That's the Open/Closed principle in action. Also add <code>'Notification'</code> to <code>MODULES</code> in the architecture test, so the new module is checked too.</p></div>
+
+<div class="answer" id="ans-4-2"><b>4.2</b>
+<p>(a) Stripe client: <strong>Infrastructure</strong>, an adapter implementing a Payment port. (b) Manual check above €1,000: <strong>Domain</strong>, a rule in <code>Order</code> (for example a <code>NEEDS_REVIEW</code> state). (c) JSON shape: <strong>UI</strong> (controller). (d) Email on confirmation: an <strong>Application</strong> event handler in a Notification module, using a mailer <strong>port</strong> whose implementation lives in <strong>Infrastructure</strong>.</p></div>
+
+<div class="answer" id="ans-4-3"><b>4.3</b>
+<p>Reacting to another module is a <em>use-case</em> decision (“when an order is placed, reserve stock”), which belongs in the Application layer. The Inventory <strong>Domain</strong> should only know stock rules. If <code>Stock</code> imported <code>OrderPlaced</code>, Inventory's core would depend on Ordering, and it could no longer be understood, tested or moved on its own.</p></div>
+
+<div class="answer" id="ans-5-1"><b>5.1</b>
+<p><code>App\Ordering\Infrastructure\CartCheckoutSource</code>, chosen by the line <code>App\Ordering\Application\Port\CheckoutSource: '@App\Ordering\Infrastructure\CartCheckoutSource'</code> in <code>config/services.yaml</code>. Every other argument (<code>OrderRepository</code>, <code>EventBus</code>, <code>TransactionManager</code>) is decided by a similar alias line.</p></div>
+
+<div class="answer" id="ans-5-2"><b>5.2</b>
+<pre class="yaml">
+framework:
+    messenger:
+        transports:
+            async: '%env(MESSENGER_TRANSPORT_DSN)%'   # e.g. doctrine://default or amqp://…
+        routing:
+            'App\Ordering\Domain\Event\OrderConfirmed': async
+</pre>
+<p>The payment response no longer waits for the stock to move from reserved to sold; a worker (<code>bin/console messenger:consume async</code>) does it a moment later, with retries. That's fine because the payment is already decided, and nothing the customer sees depends on it. <code>OrderPlaced</code> must stay synchronous: checkout has to answer <strong>409</strong> immediately when stock is missing. Async would mean accepting the order first and cancelling it later (a saga).</p></div>
+
+<div class="answer" id="ans-5-3"><b>5.3</b>
+<p>Symfony's default for a payload that fails validation or has wrong types is <strong>422</strong>. The API has returned <strong>400 INVALID_INPUT</strong> since stage 1, and the end-to-end tests check it. Without the option, the refactor would have changed the API. The tests would have caught it.</p></div>
+
+<h2>Glossary</h2>
+<table class="compact">
+  <tr><th style="width:44mm">Term</th><th>Meaning, in one line</th></tr>
+  <tr><td>Aggregate / aggregate root</td><td>a group of objects changed as one unit; outside code talks only to the root (Cart → CartItem).</td></tr>
+  <tr><td>Anemic model</td><td>objects with data but no behaviour; the rules live in services (stage 2).</td></tr>
+  <tr><td>Anti-corruption layer</td><td>an adapter that translates another module's model into yours (<code>CartCheckoutSource</code>).</td></tr>
+  <tr><td>Application service</td><td>one method per use case: transaction → load → domain method → save → publish.</td></tr>
+  <tr><td>Atomic conditional update</td><td><code>UPDATE … WHERE available &gt;= ?</code>: the check and the change in one statement.</td></tr>
+  <tr><td>Bounded context</td><td>a part of the business with its own model and words (Cart, Ordering, Inventory…).</td></tr>
+  <tr><td>Characterization test</td><td>a test that records current behaviour before a refactor.</td></tr>
+  <tr><td>Composition root</td><td>the one place where objects are created and wired (Kernel, later <code>services.yaml</code>).</td></tr>
+  <tr><td>Compare-and-set</td><td>change a value only if it still has the expected old value (<code>WHERE status = 'PENDING_PAYMENT'</code>).</td></tr>
+  <tr><td>CQRS</td><td>commands (writes) go through the domain; queries (reads) use simple read models.</td></tr>
+  <tr><td>Dependency injection</td><td>a class receives its dependencies through the constructor instead of creating them.</td></tr>
+  <tr><td>Dependency inversion</td><td>high-level code defines an interface; low-level code implements it (repositories).</td></tr>
+  <tr><td>Domain event</td><td>a fact that happened, in the past tense (<code>OrderPlaced</code>), published for others to react to.</td></tr>
+  <tr><td>Entity</td><td>an object with an identity that stays while its data changes.</td></tr>
+  <tr><td>Idempotent</td><td>doing it twice has the same effect as doing it once (<code>PATCH</code> with an absolute quantity).</td></tr>
+  <tr><td>IDOR</td><td>Insecure Direct Object Reference: accessing someone else's data by changing an id.</td></tr>
+  <tr><td>Invariant</td><td>a rule that must always be true (“a product appears once per cart”).</td></tr>
+  <tr><td>Optimistic locking</td><td>no lock while working; on save, <code>WHERE version = ?</code> detects a concurrent change.</td></tr>
+  <tr><td>Port / adapter</td><td>an interface a layer needs / the class that implements it with a real technology.</td></tr>
+  <tr><td>Price snapshot</td><td>copying name and price into the order so later changes don't affect it.</td></tr>
+  <tr><td>Read model</td><td>a query-only view built with simple SQL (<code>SqlCartQuery</code>).</td></tr>
+  <tr><td>Saga</td><td>a multi-step process across services, with compensating actions when a step fails.</td></tr>
+  <tr><td>Shared kernel</td><td>the small set of types all modules share (Money, Quantity, ids).</td></tr>
+  <tr><td>State machine</td><td>allowed transitions between states (<code>OrderStatus::canTransitionTo()</code>).</td></tr>
+  <tr><td>Transactional outbox</td><td>store events in the same transaction as the change; a relay sends them later.</td></tr>
+  <tr><td>Value object</td><td>defined by its value, immutable, self-validating (<code>Money</code>, <code>Quantity</code>).</td></tr>
+</table>
+
+<h2>PHP syntax index: where each feature first appears</h2>
+<table class="compact">
+  <tr><th>Feature</th><th>Version</th><th>First seen</th><th>Example in this project</th></tr>
+  <tr><td>superglobals, <code>php://input</code>, <code>json_decode(…, true)</code></td><td>—</td><td>Stage 1</td><td>reading the request</td></tr>
+  <tr><td>null coalescing <code>??</code></td><td>7.0</td><td>Stage 1</td><td><code>$_SERVER['HTTP_X_USER_ID'] ?? null</code></td></tr>
+  <tr><td><code>preg_match</code> with captures (by reference)</td><td>—</td><td>Stage 1</td><td>routing <code>/cart/items/(\d+)</code></td></tr>
+  <tr><td><code>declare(strict_types=1)</code></td><td>7.0</td><td>Stage 2</td><td>first line of every file</td></tr>
+  <tr><td>namespaces + PSR-4 autoload</td><td>5.3</td><td>Stage 2</td><td><code>App\Service\CartService</code></td></tr>
+  <tr><td>constructor property promotion</td><td>8.0</td><td>Stage 2</td><td><code>private readonly CartRepository $carts</code></td></tr>
+  <tr><td>union types, <code>mixed</code></td><td>8.0</td><td>Stage 2</td><td><code>int|float</code> in <code>MoneyFormatter</code></td></tr>
+  <tr><td><code>throw</code> as expression</td><td>8.0</td><td>Stage 2</td><td><code>?? throw NotFoundException::order($id)</code></td></tr>
+  <tr><td><code>readonly</code> properties</td><td>8.1</td><td>Stage 2</td><td>all injected services</td></tr>
+  <tr><td>backed enums</td><td>8.1</td><td>Stage 2</td><td><code>OrderStatus::Confirmed-&gt;value</code></td></tr>
+  <tr><td>first-class callable <code>f(...)</code></td><td>8.1</td><td>Stage 2</td><td><code>$cart-&gt;show(...)</code> for routes</td></tr>
+  <tr><td>array unpacking with string keys</td><td>8.1</td><td>Stage 2</td><td><code>[...$e-&gt;details()]</code></td></tr>
+  <tr><td>closures + <code>use</code>, arrow functions</td><td>5.3 / 7.4</td><td>Stage 2</td><td><code>transactions-&gt;run(function () use (…))</code></td></tr>
+  <tr><td><code>readonly</code> classes</td><td>8.2</td><td>Stage 3</td><td><code>final readonly class Money</code></td></tr>
+  <tr><td><code>match</code></td><td>8.0</td><td>Stage 3</td><td><code>OrderStatus::canTransitionTo()</code></td></tr>
+  <tr><td><code>$object::class</code></td><td>8.0</td><td>Stage 3</td><td><code>self::MAP[$e::class]</code></td></tr>
+  <tr><td>typed class constants</td><td>8.3</td><td>Stage 3</td><td><code>private const array MAP</code></td></tr>
+  <tr><td>late static binding <code>static::</code></td><td>5.3</td><td>Stage 4</td><td><code>IntegerId</code></td></tr>
+  <tr><td>variadics + spread</td><td>5.6</td><td>Stage 4</td><td><code>publish(DomainEvent ...$events)</code></td></tr>
+  <tr><td><code>WeakMap</code></td><td>8.0</td><td>Stage 4</td><td><code>VersionTracker</code></td></tr>
+  <tr><td>anonymous classes</td><td>7.0</td><td>Stage 4</td><td>test fakes in <code>CheckoutServiceTest</code></td></tr>
+  <tr><td>attributes <code>#[…]</code></td><td>8.0</td><td>Stage 5</td><td><code>#[Route]</code>, <code>#[MapRequestPayload]</code></td></tr>
+  <tr><td>named arguments</td><td>8.0</td><td>Stage 5</td><td><code>new Response(status: 204)</code></td></tr>
+  <tr><td>traits</td><td>5.4</td><td>Stage 5</td><td><code>use MicroKernelTrait;</code></td></tr>
+</table>

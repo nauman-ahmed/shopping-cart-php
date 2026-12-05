@@ -1,0 +1,80 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-0">Chapter 7</span>
+  <h1 toc="7 · Looking back">Looking back</h1>
+  <p class="lead">Five stages, one API, the same 33 end-to-end tests. Here is the whole journey on two pages, and how to decide which stage a real project needs.</p>
+</div>
+<div class="meta">
+  <b>You will learn</b>to compare the stages and to choose the right amount of architecture.
+  <b>Time</b>about 15 minutes
+</div>
+</section>
+
+<h2>All five stages side by side</h2>
+<table class="compact">
+  <tr><th></th><th>1 · Messy</th><th>2 · Clean code</th><th>3 · DDD lite</th><th>4 · Strict DDD</th><th>5 · Symfony</th></tr>
+  <tr><td><strong>Rules live in</strong></td><td>everywhere</td><td>services</td><td>aggregates</td><td>aggregates</td><td>aggregates</td></tr>
+  <tr><td><strong>Organised by</strong></td><td>nothing</td><td>technical job</td><td>business module</td><td>module + layer</td><td>module + layer</td></tr>
+  <tr><td><strong>Modules connected by</strong></td><td>—</td><td>—</td><td>direct imports</td><td>ids, events, ports</td><td>ids, events, ports</td></tr>
+  <tr><td><strong>Overselling stopped by</strong></td><td>nothing (race)</td><td>atomic UPDATE</td><td>domain rule + version</td><td>same, version in repo</td><td>same</td></tr>
+  <tr><td><strong>Ids</strong></td><td>auto-increment</td><td>auto-increment</td><td><code>assignId()</code> after insert</td><td><code>nextIdentity()</code> before</td><td>same</td></tr>
+  <tr><td><strong>Errors</strong></td><td><code>echo</code> + <code>exit</code></td><td>HTTP exceptions</td><td>domain exceptions + mapper</td><td>same</td><td>+ kernel listener</td></tr>
+  <tr><td><strong>Side effects</strong></td><td>inline</td><td>inline</td><td>inline in the service</td><td>events + outbox</td><td>events on Messenger</td></tr>
+  <tr><td><strong>Wiring</strong></td><td>globals</td><td>hand-made Kernel</td><td>hand-made Kernel</td><td>composition root</td><td>container + YAML</td></tr>
+  <tr><td><strong>Layer rules</strong></td><td>—</td><td>convention</td><td>convention</td><td>architecture test</td><td>+ no framework inside</td></tr>
+  <tr><td><strong>PHP classes / lines</strong></td><td>0 / 284</td><td>32 / 1,429</td><td>53 / 2,159</td><td>91 / 3,279</td><td>92 / 3,981*</td></tr>
+  <tr><td><strong>Tests</strong></td><td>0</td><td>42</td><td>66</td><td>132</td><td>129</td></tr>
+</table>
+<p class="small muted">* Stage 5 removed the hand-made router, request, response and event bus classes, and added Symfony glue and config. Its 3 router tests went away with the router.</p>
+
+<h2>The four hard problems, solved</h2>
+<table class="compact">
+  <tr><th>Problem</th><th>Final solution</th><th>Interview sentence</th></tr>
+  <tr><td>Overselling</td><td><code>Stock::reserve()</code> + optimistic lock (<code>WHERE version = ?</code>) + <code>CHECK (available &gt;= 0)</code></td><td>“The rule is in the domain, the database guarantees nobody changed the row meanwhile.”</td></tr>
+  <tr><td>Half-saved data</td><td>one transaction per use case; event handlers run inside it</td><td>“All or nothing: an exception in any handler rolls back the order.”</td></tr>
+  <tr><td>Paying twice</td><td><code>Order</code> state machine + order version</td><td>“Only <code>PENDING_PAYMENT</code> can become <code>CONFIRMED</code>; the second payment gets 409.”</td></tr>
+  <tr><td>Trusting the client</td><td>server-side prices from the catalog, amount from the order, ownership by customer</td><td>“The client sends ids and quantities, never prices or totals.”</td></tr>
+</table>
+
+<h2>Which stage does a real project need?</h2>
+<div class="two">
+<div>
+<h3>Stage 2 is enough when…</h3>
+<ul>
+  <li>the rules are simple (mostly CRUD)</li>
+  <li>one small team owns everything</li>
+  <li>speed of delivery matters most</li>
+</ul>
+<h3>Stage 3 (DDD lite) when…</h3>
+<ul>
+  <li>there are real business rules (states, limits, money)</li>
+  <li>you want fast unit tests for those rules</li>
+</ul>
+</div>
+<div>
+<h3>Stage 4 (strict DDD) when…</h3>
+<ul>
+  <li>several teams work on one product (CHECK24: 8 teams)</li>
+  <li>modules may become separate services later</li>
+  <li>you need side effects (email, invoice) without editing the core</li>
+</ul>
+<h3>Stage 5 (framework) always…</h3>
+<ul>
+  <li>…at the edges. The framework handles HTTP, wiring and messaging; it never decides business rules.</li>
+</ul>
+</div>
+</div>
+
+<div class="say"><span class="label">Say it in English: “isn't this over-engineered?”</span>
+<p>“For one developer and ten endpoints, yes. Strict DDD pays off when several teams work on the same domain: the layers and ports let each team change its module without breaking the others, and the architecture test keeps it that way. I would start with DDD lite and add strict boundaries where the domain or the team size needs them.”</p>
+</div>
+
+<h2>What I would do next</h2>
+<ol>
+  <li><strong>Outbox relay + async handlers</strong> for <code>OrderConfirmed</code> (email, invoice), with idempotent consumers.</li>
+  <li><strong>Real payment</strong>: provider webhook, signature check, idempotency key per attempt, unique provider event id, reconciliation for timeouts.</li>
+  <li><strong>Idempotency-Key</strong> header on <code>POST /checkout</code> to stop double orders from double clicks.</li>
+  <li><strong>Symfony Security + JWT</strong> instead of <code>X-User-Id</code>.</li>
+  <li><strong>PostgreSQL + Doctrine ORM</strong> with XML mapping (no attributes in the domain), or keep explicit SQL.</li>
+  <li><strong>PHPStan at a high level</strong> and CI running all tests on every push.</li>
+</ol>

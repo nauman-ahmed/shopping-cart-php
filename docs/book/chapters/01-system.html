@@ -1,0 +1,89 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-0">Chapter 1</span>
+  <h1 toc="1 · The system we build">The system we build</h1>
+  <p class="lead">Before any code: what the shop does, which rules it must never break, and the API that stays exactly the same through all five stages.</p>
+</div>
+<div class="meta">
+  <b>You will learn</b>the use cases, the API, the database, and the four hard problems of a checkout.
+  <b>Time</b>about 20 minutes
+</div>
+</section>
+
+<h2>What the application does</h2>
+<p>A customer browses <strong>products</strong>, puts them into a <strong>cart</strong>, changes quantities, and <strong>checks out</strong>. Checkout turns the cart into an <strong>order</strong> with status <code>PENDING_PAYMENT</code> and <strong>reserves</strong> the stock. Then the customer <strong>pays</strong>:</p>
+<ul>
+  <li>If the payment succeeds, the order becomes <code>CONFIRMED</code> and the reserved stock is <strong>sold</strong>.</li>
+  <li>If it fails, the order becomes <code>CANCELLED</code> and the stock is <strong>released</strong> (given back).</li>
+</ul>
+
+<div class="flow">  Customer ──► add to cart ──► checkout ──► order PENDING_PAYMENT ──► pay
+                                     │                                │
+                          stock: available → reserved      ┌──────────┴──────────┐
+                                                        success                failure
+                                                  order CONFIRMED          order CANCELLED
+                                               stock reserved → sold    stock reserved → available</div>
+
+<p>The demo data is always the same, and you will see these numbers in every test:</p>
+<table class="compact">
+  <tr><th>Product</th><th>Price</th><th>In stock</th><th>Why it exists</th></tr>
+  <tr><td>101 Wireless Mouse</td><td>€25.00</td><td>50</td><td>the normal case</td></tr>
+  <tr><td>102 Laptop</td><td>€999.00</td><td>1</td><td>the “last item” race between two customers</td></tr>
+  <tr><td>103 USB-C Cable</td><td>€9.00</td><td>0</td><td>always out of stock</td></tr>
+</table>
+<p>Users <strong>25 (Anna)</strong> and <strong>26 (Ben)</strong>. Shipping is a flat <strong>€5</strong> when the cart is not empty. One laptop plus two mice gives <strong>€999 + €50 + €5 = €1,054</strong>, the number from the system design.</p>
+
+<h2>The API (identical in all five stages)</h2>
+<table class="compact">
+  <tr><th>Method</th><th>Path</th><th>What it does</th><th>Success</th><th>Typical errors</th></tr>
+  <tr><td>GET</td><td><code>/products</code></td><td>list products and stock (public)</td><td>200</td><td></td></tr>
+  <tr><td>GET</td><td><code>/cart</code></td><td>show the active cart with totals</td><td>200</td><td>401</td></tr>
+  <tr><td>POST</td><td><code>/cart/items</code></td><td>add a product <code>{"productId":101,"quantity":2}</code></td><td>201 / 200</td><td>400, 404</td></tr>
+  <tr><td>PATCH</td><td><code>/cart/items/{id}</code></td><td>set an absolute quantity <code>{"quantity":3}</code></td><td>200</td><td>400, 404</td></tr>
+  <tr><td>DELETE</td><td><code>/cart/items/{id}</code></td><td>remove one item</td><td>204</td><td></td></tr>
+  <tr><td>DELETE</td><td><code>/cart/items</code></td><td>clear the cart</td><td>204</td><td></td></tr>
+  <tr><td>POST</td><td><code>/checkout</code></td><td>cart → order, reserve stock</td><td>201</td><td>400 empty, 409 stock</td></tr>
+  <tr><td>GET</td><td><code>/orders</code>, <code>/orders/{id}</code></td><td>my orders / one order</td><td>200</td><td>403, 404</td></tr>
+  <tr><td>POST</td><td><code>/orders/{id}/payments</code></td><td>fake payment <code>{"succeed":true}</code></td><td>201</td><td>404, 409</td></tr>
+</table>
+<p>“Login” is a header: <code>X-User-Id: 25</code>. This is <strong>fake authentication</strong> on purpose. It keeps the project small, and it is one of the “known smells” we talk about.</p>
+
+<div class="say"><span class="label">Say it in English</span>
+<p>“The API never changed during the refactoring. I wrote end-to-end tests against the first version, and the same 33 tests pass on every stage. That is how I know each refactor kept the behaviour.”</p></div>
+
+<h2>The database</h2>
+<div class="flow">users ─┬─&lt; carts ──&lt; cart_items &gt;── products ── inventory (available, reserved, sold)
+       │
+       └─&lt; orders ──&lt; order_items
+              └─&lt; payments</div>
+<ul>
+  <li>A user has many carts over time, but only <strong>one active</strong> cart.</li>
+  <li><code>order_items</code> stores a <strong>copy</strong> of the product name and price: the <strong>price snapshot</strong>. If the laptop later costs €1,199, the old order still says €999.</li>
+  <li>Money is stored as <strong>integer cents</strong> (<code>2500</code> = €25.00), never as float. Floats are not exact: <code>0.1 + 0.2</code> is <code>0.30000000000000004</code>.</li>
+</ul>
+
+<h2>The four hard problems of a checkout</h2>
+<p>A shopping cart looks simple. The difficulty is in what happens when two things occur at the same time, or when something fails halfway. Keep these four problems in mind. Every stage solves them a little better.</p>
+<table>
+  <tr><th style="width:42mm">Problem</th><th>Example</th><th style="width:62mm">Where it is solved</th></tr>
+  <tr><td><strong>Overselling</strong></td><td>Anna and Ben both buy the last laptop at the same moment.</td><td>Stage 2: atomic SQL. Stage 3: optimistic locking.</td></tr>
+  <tr><td><strong>Half-saved data</strong></td><td>Stock is reserved, then the server crashes before the order is saved.</td><td>Stage 2: database transaction.</td></tr>
+  <tr><td><strong>Paying twice</strong></td><td>The customer double-clicks “pay”.</td><td>Stage 2: compare-and-set. Stage 3: state machine.</td></tr>
+  <tr><td><strong>Trusting the client</strong></td><td>The browser sends <code>"total": 1</code> or another user's id.</td><td>Every stage: server-side prices, ownership checks.</td></tr>
+</table>
+
+<div class="summary">
+<h2 notoc>Chapter 1 in one page</h2>
+<div class="two">
+<ul>
+  <li>Cart → checkout → order <code>PENDING_PAYMENT</code> → pay → <code>CONFIRMED</code> or <code>CANCELLED</code>.</li>
+  <li>Stock moves <code>available → reserved → sold</code>, or back to available on failure.</li>
+  <li>Money is integer cents. Orders keep a price snapshot.</li>
+</ul>
+<ul>
+  <li>10 endpoints, the same in every stage, protected by 33 end-to-end tests.</li>
+  <li>Hard problems: overselling, half-saved data, paying twice, trusting the client.</li>
+  <li>Magic numbers: laptop = 1 in stock; total €1,054.</li>
+</ul>
+</div>
+</div>

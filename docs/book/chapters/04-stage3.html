@@ -1,0 +1,206 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-3">Stage 3 · DDD lite</span>
+  <h1 toc="4 · Stage 3: DDD lite">Rules move into objects</h1>
+  <p class="lead">In stage 2 the data was a “dumb” array and services did all the thinking. Now the objects that <em>own</em> the data also <em>protect</em> it. Folders are named after the business, not after technical jobs.</p>
+</div>
+<div class="meta">
+  <b>Code</b><code>git checkout stage-3</code><br><code>composer install && vendor/bin/phpunit</code>
+  <b>Size</b>53 classes · ~2,160 lines · 66 tests (33 run without a database)
+  <b>You will learn</b>entity vs value object, aggregates and invariants, state machines, repository interfaces, optimistic locking, domain exceptions, CQRS read models.
+  <b>Time</b>about 70 minutes
+</div>
+</section>
+
+<div class="recall"><span class="label">Recall: stage 2</span>
+<ol>
+  <li>What is a characterization test, and why write it <em>before</em> refactoring?</li>
+  <li>Write the SQL that reserves one laptop without a race condition.</li>
+  <li>Why does <code>TransactionManager</code> re-throw the exception after <code>rollBack()</code>?</li>
+</ol>
+<p class="small muted">Answers: ① a test that records current behaviour, so a refactor can't change it unnoticed. ② <code>UPDATE inventory SET available = available - 1, reserved = reserved + 1 WHERE product_id = 102 AND available &gt;= 1</code>, then check that 1 row changed. ③ So the caller (the Kernel) still sees the error and can answer with the right status.</p>
+</div>
+
+<div class="predict"><span class="label">Predict</span>
+<p>Stage 2's <code>CartService::addItem()</code> checks <code>quantity &gt; 0</code> and merges duplicate products. Imagine a second developer writes a new “import cart from CSV” feature that talks to <code>CartRepository</code> directly. Which rules could they break, and why can't the code stop them?</p>
+</div>
+
+<h2>Anemic vs rich model</h2>
+<div class="two">
+<div>
+<h3>Stage 2: data bag + service</h3>
+<pre class="php">
+// CartService decides everything
+if ($quantity <= 0) throw ...;
+$existing = $this->carts->findItemByProduct($cartId, $productId);
+if ($existing) {
+    $this->carts->updateQuantity($existing['id'], $existing['quantity'] + $quantity);
+}
+</pre>
+<p>Rules live in the service. Any other code can bypass them.</p>
+</div>
+<div>
+<h3>Stage 3: the object protects itself</h3>
+<pre class="php">
+// CartService only asks
+$item = $cart->addProduct($product, $quantity);
+</pre>
+<p>The only way to change a cart is through its methods, so the rules can't be skipped. <strong>Objects hold data <em>and</em> the rules that protect it.</strong></p>
+</div>
+</div>
+
+<h2>Folders by business area</h2>
+<div class="flow">src/Shared/     Money, Quantity, Totals          (value objects every module uses)
+src/Catalog/    Product, ProductRepository, ProductListQuery
+src/Cart/       Cart, CartItem, CartRepository, CartService, CartController
+src/Inventory/  Stock, StockRepository, InsufficientStock
+src/Ordering/   Order, OrderItem, OrderStatus, CheckoutService, OrderController
+src/Payment/    Payment, PaymentService, PaymentController
+src/Http/       Request, Router, ExceptionMapper   (technical)</div>
+<p>Stage 2 asked “is this a controller or a repository?”. Stage 3 asks “<strong>which part of the business</strong> is this?”. To change carts you open one folder. In DDD language, these modules are small <strong>bounded contexts</strong>.</p>
+
+<h2>Value objects: Money and Quantity</h2>
+<div class="two">
+<code-ref tag="stage-3" path="src/Shared/Quantity.php" from="final readonly class Quantity" to="^}"></code-ref>
+<div>
+<p>A <strong>value object</strong> is defined by its value, not by an id: a €5 note is the same as any other €5 note. Three rules:</p>
+<ol>
+  <li><strong>Immutable.</strong> Methods return a <em>new</em> object.</li>
+  <li><strong>Compared by value</strong> (<code>equals()</code>).</li>
+  <li><strong>Validates itself</strong> in the constructor.</li>
+</ol>
+<p>If a method receives a <code>Quantity</code>, it <strong>knows</strong> the value is positive. The check exists in exactly one place.</p>
+</div>
+</div>
+<code-ref tag="stage-3" path="src/Shared/Money.php" from="    private function __construct(" to="return new self($this->cents + $other->cents, $this->currency);" note="<code>Money</code> refuses negative amounts and mixing currencies. <code>add()</code> never changes <code>$this</code>; it returns a new object."></code-ref>
+
+<div class="two">
+<div class="syntax"><span class="label">readonly class (PHP 8.2)</span>
+<p><code>final readonly class Money</code> makes <strong>every</strong> property readonly. Perfect for value objects. To “change” one, you create a new one: <code>$sum = $five-&gt;add($two)</code>; <code>$five</code> is unchanged.</p>
+</div>
+<div class="syntax"><span class="label">private constructor + static factory</span>
+<p>The constructor is <code>private</code>, so you <strong>must</strong> write <code>Money::eur(2500)</code> or <code>Money::zero()</code>. The name says what you mean, and the class controls how it is created. This is a <em>good</em> use of <code>static</code>: it creates an object and has no hidden state. See Appendix A.</p>
+</div>
+</div>
+
+<h2>Entities and aggregates</h2>
+<p>An <strong>entity</strong> has an identity that stays while its data changes. Cart item 501 is still item 501 after its quantity goes from 2 to 5. Quick test: <em>“Does it matter <strong>which one</strong> it is?”</em> Yes means entity. No, only the value matters, means value object.</p>
+<p>An <strong>aggregate</strong> is a group of objects that change together as one unit. One of them is the <strong>aggregate root</strong>, the only door in. Outside code talks to <code>Cart</code>, never directly to a <code>CartItem</code>.</p>
+<code-ref tag="stage-3" path="src/Cart/Cart.php" from="public function addProduct(Product $product, Quantity $quantity): CartItem" to="^    }"></code-ref>
+<table class="compact">
+  <tr><th>Invariant of Cart</th><th>How it is guaranteed</th></tr>
+  <tr><td>a product appears only once</td><td><code>$items</code> is keyed by product id, so a duplicate is impossible by design</td></tr>
+  <tr><td>every quantity is positive</td><td>the <code>Quantity</code> value object</td></tr>
+  <tr><td>a checked-out cart can't change</td><td><code>assertActive()</code> at the start of every change method</td></tr>
+  <tr><td>an empty cart can't check out</td><td><code>checkOut()</code> throws <code>EmptyCart</code></td></tr>
+</table>
+
+<h3>Two ways to create: open() vs reconstitute()</h3>
+<code-ref tag="stage-3" path="src/Cart/Cart.php" from="public static function open(int $customerId): self" to="return $cart;"></code-ref>
+<p><code>open()</code> starts a <em>new</em> cart with business defaults. <code>reconstitute()</code> <em>rebuilds</em> a cart that already exists in the database, and only repositories call it. The private constructor forces you to choose, so your intent is always clear.</p>
+
+<div class="warn"><span class="label">PHP has no “package-private”</span>
+<p><code>CartItem::setQuantity()</code> is public, but marked <code>@internal</code>: “only Cart may call this”. PHP cannot enforce that (Java can). Be honest about it in a review: it is a convention, protected by code review and tests.</p>
+</div>
+
+<h2>The order state machine</h2>
+<div class="two">
+<code-ref tag="stage-3" path="src/Ordering/OrderStatus.php" from="public function canTransitionTo" to="^    }"></code-ref>
+<code-ref tag="stage-3" path="src/Ordering/Order.php" from="private function transitionTo" to="^    }"></code-ref>
+</div>
+<div class="flow">PENDING_PAYMENT ──► CONFIRMED   (final)
+       └────────► CANCELLED     (final)</div>
+<p>The status can only change through <code>confirmPayment()</code> and <code>cancel()</code>, and both call <code>transitionTo()</code>. In stage 2 this rule was hidden in a SQL <code>WHERE</code>. Now it is in <strong>one readable place</strong>, tested without a database.</p>
+<div class="syntax"><span class="label">match (PHP 8.0)</span>
+<p><code>match</code> is like <code>switch</code>, but it <strong>returns a value</strong>, uses <strong>strict</strong> comparison (<code>===</code>), needs no <code>break</code>, and throws <code>UnhandledMatchError</code> if no arm matches. Several values can share one arm: <code>self::Confirmed, self::Cancelled =&gt; false</code>.</p>
+</div>
+
+<h2>Application services only coordinate</h2>
+<code-ref tag="stage-3" path="src/Ordering/CheckoutService.php" from="return $this->transactions->run(function () use ($customerId): Order {" to="^        });"></code-ref>
+<p>Compare this with stage 2's checkout, which was about 40 lines of <code>if</code>s and SQL calls. Now you can read it like a story: load, ask the aggregates, save. The recipe of every application service is <strong>transaction → load → call a domain method → save</strong>.</p>
+
+<h2>Repositories: one per aggregate, behind an interface</h2>
+<div class="two">
+<code-ref tag="stage-3" path="src/Cart/CartRepository.php" from="interface CartRepository" to="^}"></code-ref>
+<div>
+<ul>
+  <li><strong>Per aggregate, not per table:</strong> <code>CartRepository</code> loads and saves the cart <em>with</em> its items. There is no CartItemRepository.</li>
+  <li><strong>Interface + implementation:</strong> services depend on <code>CartRepository</code>, and only the Kernel knows it is <code>PdoCartRepository</code>. This is <strong>Dependency Inversion</strong>, the D in SOLID.</li>
+  <li>On save, <code>PdoCartRepository</code> compares object and table: new item → INSERT, existing → UPDATE, missing → DELETE.</li>
+</ul>
+</div>
+</div>
+
+<div class="syntax"><span class="label">interface vs abstract class</span>
+<table class="compact">
+  <tr><th></th><th>interface</th><th>abstract class</th></tr>
+  <tr><td>contains</td><td>method signatures (and constants) only</td><td>code, properties, and abstract methods</td></tr>
+  <tr><td>a class can have</td><td>many (<code>implements A, B</code>)</td><td>only one parent (<code>extends</code>)</td></tr>
+  <tr><td>use it for</td><td>a <strong>contract</strong>: “anything that can save a cart”</td><td>sharing <strong>code</strong>: <code>DomainException::context()</code></td></tr>
+</table>
+</div>
+
+<h2>Optimistic locking replaces the atomic UPDATE</h2>
+<p>The new problem: the stock rule now lives in PHP. We load <code>Stock</code>, call <code>reserve()</code> in memory, and save. Two requests can both load “1 laptop” before either saves. The solution is a <code>version</code> column:</p>
+<code-ref tag="stage-3" path="src/Inventory/PdoStockRepository.php" from="public function save(Stock $stock): void" to="^    }"></code-ref>
+<table class="compact">
+  <tr><th>Step</th><th>Anna</th><th>Ben</th></tr>
+  <tr><td>1</td><td>loads stock: version 1, available 1</td><td>loads stock: version 1, available 1</td></tr>
+  <tr><td>2</td><td><code>reserve(1)</code> in memory ✓</td><td><code>reserve(1)</code> in memory ✓</td></tr>
+  <tr><td>3</td><td><code>UPDATE … SET version = 2 WHERE version = 1</code> → 1 row ✓</td><td></td></tr>
+  <tr><td>4</td><td></td><td><code>UPDATE … WHERE version = 1</code> → <strong>0 rows</strong> → ConcurrencyConflict → 409</td></tr>
+</table>
+<div class="two">
+<div><p><strong>Optimistic:</strong> we <em>hope</em> nobody changes the row, so nothing is locked while we work; we only check when saving. Good when conflicts are rare. The loser retries.</p></div>
+<div><p><strong>Pessimistic</strong> (<code>SELECT … FOR UPDATE</code>): lock the row while working, and others wait. Good when conflicts are common, but deadlocks are possible.</p></div>
+</div>
+<div class="say"><span class="label">Say it in English</span>
+<p>“The version check is the same atomic conditional update as before, generalised to the whole aggregate. The rule lives in the domain; the database only guarantees that nobody changed the row since I loaded it.”</p>
+</div>
+
+<h2>Domain exceptions + one mapper</h2>
+<div class="two">
+<code-ref tag="stage-3" path="src/Inventory/InsufficientStock.php" from="final class InsufficientStock extends DomainException" to="^}"></code-ref>
+<code-ref tag="stage-3" path="src/Http/ExceptionMapper.php" from="private const array MAP = [" to="^    ];"></code-ref>
+</div>
+<p>Business code now says <strong>what</strong> went wrong (<code>InsufficientStock</code>) and knows nothing about HTTP. One class, <code>ExceptionMapper</code>, decides that it means 409. A future CLI command or queue worker can reuse the same domain code.</p>
+<div class="syntax"><span class="label">$e::class and typed constants</span>
+<p><code>$e::class</code> (PHP 8.0) gives the class name of an object, like <code>get_class($e)</code>. <code>private const array MAP</code> is a <strong>typed class constant</strong> (PHP 8.3).</p>
+</div>
+
+<h2>Reads don't need aggregates (a first taste of CQRS)</h2>
+<p><code>GET /products</code> uses <code>ProductListQuery</code>, a plain <code>SELECT … JOIN</code> that returns rows. Aggregates exist to <strong>protect rules when data changes</strong>. A read-only list changes nothing, so simple SQL is clearer and faster. Commands go through the domain model; queries may use simple SQL. That is the core idea of <strong>CQRS</strong> (Command Query Responsibility Segregation).</p>
+
+<h2>Tests without a database</h2>
+<code-ref tag="stage-3" path="tests/Unit/Cart/CartTest.php" from="public function testEmptyCartCannotCheckOut" to="^    }"></code-ref>
+<p>In stage 2, testing “an empty cart can't check out” needed a server and a database. Now it is three lines with plain objects. All 33 unit tests run in about <strong>13 ms</strong>. That is one of the strongest arguments for a rich domain model.</p>
+
+<div class="warn"><span class="label">Compromises in stage 3 (the setup for stage 4)</span>
+<ul>
+  <li><code>assignId()</code> is public, because the database gives the id after INSERT.</li>
+  <li><code>Ordering</code> imports <code>Cart\CartItem</code>, so modules are tied together.</li>
+  <li>Checkout changes <strong>three</strong> aggregates (Cart, Stock, Order) in one transaction.</li>
+  <li>The <code>version</code> field lives in the entities: a database detail inside the domain.</li>
+</ul>
+</div>
+
+<h2>Exercises</h2>
+<div class="exercise" id="ex-3-1"><span class="label">Exercise 3.1 · add an invariant</span>
+<p>New rule: <strong>at most 10 units of one product per cart</strong>. Put it in the aggregate, add a domain exception mapped to <code>400 TOO_MANY_UNITS</code>, and write a unit test without a database. Where exactly does the check go so that both <code>addProduct()</code> and <code>changeQuantity()</code> obey it? <a href="#ans-3-1">Answer</a></p></div>
+<div class="exercise" id="ex-3-2"><span class="label">Exercise 3.2 · entity or value object?</span>
+<p>Classify: a shipping address, a payment attempt, a coupon code “XMAS10”, an email address, a customer. <a href="#ans-3-2">Answer</a></p></div>
+<div class="exercise" id="ex-3-3"><span class="label">Exercise 3.3 · extra</span>
+<p><code>Totals::restore()</code> loads stored totals for old orders instead of recalculating them. Give a concrete example of what goes wrong if we recalculate. <a href="#ans-3-3">Answer</a></p></div>
+
+<div class="summary">
+<h2 notoc>Stage 3 in one page</h2>
+<div class="two">
+<div>
+<p><strong>Big ideas:</strong> rich model (rules inside objects) · modules by business area · value objects (immutable, by value, self-validating) · entity = identity · aggregate root guards invariants · <code>open()</code> vs <code>reconstitute()</code> · state machine · repository per aggregate behind an interface · optimistic locking · domain exceptions + one mapper · read model for lists.</p>
+</div>
+<div>
+<p><strong>Syntax learned:</strong> <code>readonly class</code>, private constructor + static factories, <code>match</code>, interface vs abstract class, <code>$e::class</code>, typed class constants, <code>@internal</code> convention.</p>
+<p><strong>Interview line:</strong> “The services got shorter because the rules moved into the aggregates. Business rules are now tested with plain objects in milliseconds.”</p>
+</div>
+</div>
+</div>

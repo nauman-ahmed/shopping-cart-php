@@ -1,0 +1,108 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-0">Appendix A</span>
+  <h1 toc="A · Interview 1 weak spots">Your interview 1 weak spots</h1>
+  <p class="lead">Pass by value vs reference, static methods, and exceptions were the weak answers in interview 1. Here they are again, explained with code you now know well.</p>
+</div>
+<div class="meta">
+  <b>How to use</b>Read one section, close the book, and explain it out loud in under 90 seconds. Then read the model answer.
+  <b>Time</b>about 30 minutes
+</div>
+</section>
+
+<h2>1. Pass by value vs pass by reference</h2>
+<p><strong>The rule: PHP passes every argument by value.</strong> What gets copied depends on the type:</p>
+<table class="compact">
+  <tr><th>Type</th><th>What is copied</th><th>Can the function change the caller's thing?</th></tr>
+  <tr><td><code>int</code>, <code>string</code>, <code>bool</code>, <code>float</code></td><td>the value</td><td>no</td></tr>
+  <tr><td><code>array</code></td><td>the whole array (lazily: <strong>copy-on-write</strong>, only when the function writes to it)</td><td>no</td></tr>
+  <tr><td><strong>object</strong></td><td>the <strong>handle</strong> (an id pointing to the same object)</td><td><strong>yes, its state</strong>: <code>$cart-&gt;addProduct()</code> changes the one shared Cart.<br>No: assigning <code>$cart = new Cart()</code> inside the function doesn't affect the caller.</td></tr>
+</table>
+<pre class="php">
+function addMouse(Cart $cart, array $items): void
+{
+    $cart->addProduct($newId, $mouse, new Quantity(1)); // caller SEES this: same object
+    $items[] = 'mouse';                                  // caller does NOT see this: array was copied
+    $cart = Cart::open($otherId, $customer);            // caller does NOT see this: only the local handle changed
+}
+</pre>
+<p><strong>By reference</strong> with <code>&amp;</code> makes the parameter an <em>alias</em> of the caller's variable. You saw it twice:</p>
+<pre class="php">
+preg_match('#^/cart/items/(\d+)$#', $path, $m);      // stage 1: PHP fills $m for you, it's declared &$matches
+public function __construct(private array &$saved)  // stage 4 test fake: the test sees what the fake saved
+</pre>
+<div class="warn"><span class="label">The classic trap</span>
+<pre class="php">
+foreach ($items as &$item) { $item['qty']++; }
+// $item is STILL a reference to the last element. A later foreach ($items as $item) overwrites it!
+unset($item); // always unset after a by-reference loop
+</pre>
+</div>
+<p><strong>Why it matters for this project:</strong> our value objects (<code>Money</code>, <code>Quantity</code>) are <code>readonly</code> and immutable, so sharing their handle is always safe. <code>$five-&gt;add($two)</code> returns a new object. Aggregates (<code>Cart</code>, <code>Order</code>) are mutable on purpose, and only the aggregate itself changes its state.</p>
+<div class="say"><span class="label">Model answer</span>
+<p>“PHP always passes by value. For objects, the value is a handle, so a function can change the object's state but not replace the caller's object. Arrays are copied on write. With an ampersand you pass by reference, like <code>preg_match</code> filling <code>$matches</code>. That's why I make value objects immutable: sharing them is then always safe.”</p>
+</div>
+
+<h2>2. Static methods</h2>
+<p>A <code>static</code> method belongs to the <strong>class</strong>, not to an object. There is no <code>$this</code>, and you call it as <code>Money::eur(500)</code>.</p>
+<div class="two">
+<div>
+<h3>Good uses in this project</h3>
+<ul>
+  <li><strong>Named constructors:</strong> <code>Money::eur()</code>, <code>Cart::open()</code>, <code>Order::place()</code>, <code>NotFoundException::product()</code>. They create objects and have no hidden state.</li>
+  <li><strong>Pure helpers:</strong> <code>MoneyFormatter::euros(2500)</code> → 25. Same input, same output.</li>
+  <li><strong>Factories for wiring:</strong> <code>Database::connect($path)</code>, which Symfony calls as a service factory.</li>
+</ul>
+</div>
+<div>
+<h3>Bad uses (why our services are not static)</h3>
+<ul>
+  <li><strong>Hidden dependencies:</strong> <code>DB::query(…)</code> inside a service. You can't see it in the constructor and can't replace it in a test.</li>
+  <li><strong>Static properties = global state:</strong> in long-running workers (Messenger consumers, RoadRunner) the value survives between requests.</li>
+  <li><strong>Hard to mock:</strong> you can't swap a static call for a fake without tricks.</li>
+</ul>
+</div>
+</div>
+<div class="syntax"><span class="label">self:: vs static:: (late static binding)</span>
+<p>In <code>IntegerId</code>, <code>static::class</code> is the class actually used (<code>OrderId</code>). <code>self::class</code> would always say <code>IntegerId</code>. Use <code>new static()</code> when subclasses should get their own type back; use <code>new self()</code> in <code>final</code> classes.</p>
+</div>
+<div class="say"><span class="label">Model answer</span>
+<p>“Static methods belong to the class and have no <code>$this</code>. I use them for named constructors like <code>Money::eur()</code> and for pure helpers. I avoid them for anything with dependencies or state, because a static call hides the dependency and can't be replaced in tests. That's why my services get their dependencies through the constructor.”</p>
+</div>
+
+<h2>3. Exceptions</h2>
+<div class="flow">Throwable                       (interface: catch this to catch everything)
+ ├─ Error                        programming bugs: TypeError, ValueError, UnhandledMatchError
+ └─ Exception
+     ├─ RuntimeException         problems you can't see in the code (I/O, data)
+     │   └─ ApiException → …     stage 2
+     ├─ LogicException           a bug in the program's logic (wrong call order)
+     │   └─ DomainException → …  stage 3+: InsufficientStock, EmptyCart, …
+     └─ PDOException             database errors</div>
+<h3>The rules this project follows</h3>
+<ol>
+  <li><strong>Throw where you detect the problem, catch where you can handle it.</strong> Services throw; one boundary (Kernel, later the Symfony listener) catches and turns it into JSON.</li>
+  <li><strong>Name exceptions after the problem</strong> (<code>InsufficientStock</code>), not after HTTP. The mapping to 409 happens in one place.</li>
+  <li><strong>Carry facts, not just text:</strong> <code>InsufficientStock::context()</code> returns product, requested and available quantities.</li>
+  <li><strong>Never swallow:</strong> after <code>rollBack()</code> we <code>throw $e;</code> again.</li>
+  <li><strong>Expected vs unexpected:</strong> domain exceptions become 4xx with a clear message; anything else is logged and becomes a generic 500 that leaks nothing.</li>
+  <li><strong>Unwrap when a library wraps:</strong> Messenger wraps handler errors, so <code>throw $e-&gt;getPrevious() ?? $e;</code>.</li>
+</ol>
+<pre class="php">
+try {
+    $this->pdo->beginTransaction();
+    // ...
+    $this->pdo->commit();
+} catch (InsufficientStock | EmptyCart $e) {   // multi-catch (PHP 7.1)
+    $this->pdo->rollBack();
+    throw $e;                                    // re-throw: the caller decides the response
+} catch (\PDOException $e) {
+    $this->pdo->rollBack();
+    throw new StorageFailed('Could not save order', previous: $e); // wrap, keep the cause
+} finally {
+    // always runs: success, exception or return. Good for releasing locks or closing files
+}
+</pre>
+<div class="say"><span class="label">Model answer</span>
+<p>“I throw domain exceptions where a business rule fails, like <code>InsufficientStock</code>, with the facts attached. They travel up to one boundary, an exception listener, which maps them to HTTP status codes. Expected errors become clear 4xx responses; unexpected ones are logged and become a generic 500. I never swallow exceptions: after a rollback I re-throw, and when I wrap, I keep the original as <code>previous</code>.”</p>
+</div>

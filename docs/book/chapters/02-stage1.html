@@ -1,0 +1,155 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-1">Stage 1 · Messy PHP</span>
+  <h1 toc="2 · Stage 1: Messy PHP">Everything in one file</h1>
+  <p class="lead">A working API in about 280 lines: no classes, no framework, no tests. It is written badly <em>on purpose</em>, so that you can learn to see bad code. That skill is what the review on Tuesday tests.</p>
+</div>
+<div class="meta">
+  <b>Code</b><code>git checkout stage-1</code><br><code>php -S localhost:8000 index.php</code>
+  <b>Size</b>1 PHP file · 284 lines · 0 tests
+  <b>You will learn</b>how one PHP request works, superglobals, PDO, and how to spot the 14 smells.
+  <b>Time</b>about 40 minutes
+</div>
+</section>
+
+<h2>How a plain PHP request works</h2>
+<p>PHP's built-in web server sends <strong>every</strong> request to <code>index.php</code>. The file runs from top to bottom, <code>echo</code>es some JSON, and ends. Nothing stays in memory between two requests. The next request starts again at line 1. This is PHP's <strong>“shared nothing”</strong> model.</p>
+
+<div class="flow">request ─► 1. open SQLite, create tables + demo data (first time only)
+          2. read method, path, JSON body, X-User-Id header
+          3. no user? ─► 401
+          4. if / elseif / elseif ... find the matching route
+          5. run SQL, build an array, echo json_encode(...)
+          6. any exception ─► 500</div>
+
+<h3>Step 1: the database</h3>
+<code-ref tag="stage-1" path="index.php" from="$db = new PDO(" to="$db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE"></code-ref>
+
+<div class="syntax"><span class="label">PDO</span>
+<p><strong>PDO</strong> (PHP Data Objects) is PHP's built-in database layer. The same API works for SQLite, MySQL and PostgreSQL. Only the connection string (<em>DSN</em>) changes.</p>
+<ul>
+  <li><code>ERRMODE_EXCEPTION</code>: a failed query <strong>throws</strong> a <code>PDOException</code>. Without it, PDO returns <code>false</code> silently, and bugs hide.</li>
+  <li><code>FETCH_ASSOC</code>: rows come back as <code>['id' =&gt; 1, 'name' =&gt; 'Laptop']</code> instead of also having numeric keys.</li>
+  <li><code>$db-&gt;exec()</code> runs SQL without results. <code>$db-&gt;query()</code> returns a statement you can <code>fetch()</code> or <code>fetchAll()</code> from.</li>
+</ul>
+</div>
+
+<h3>Step 2: reading the request</h3>
+<code-ref tag="stage-1" path="index.php" from="$method = $_SERVER['REQUEST_METHOD'];" to="^}"></code-ref>
+
+<div class="two">
+<div class="syntax"><span class="label">Superglobals</span>
+<p><code>$_SERVER</code>, <code>$_GET</code>, <code>$_POST</code> are <strong>superglobals</strong>: arrays PHP fills before your code runs, available everywhere. HTTP headers appear in <code>$_SERVER</code> in upper case, with the prefix <code>HTTP_</code> and <code>-</code> changed to <code>_</code>. So <code>X-User-Id</code> becomes <code>HTTP_X_USER_ID</code>.</p>
+<p>A JSON body is <em>not</em> in <code>$_POST</code>. You read the raw body from <code>php://input</code>.</p>
+</div>
+<div class="syntax"><span class="label">?? and json_decode</span>
+<p><code>$a ?? $b</code> is the <strong>null coalescing operator</strong>: “<code>$a</code> if it exists and is not null, else <code>$b</code>”. Unlike <code>isset()</code> + ternary, it never gives a warning for a missing key.</p>
+<p><code>json_decode($json, true)</code> returns an <strong>array</strong>. Without <code>true</code> you get a <code>stdClass</code> object. Invalid JSON returns <code>null</code>, so always check.</p>
+</div>
+</div>
+
+<h3>Step 3: routing with if / elseif</h3>
+<p>There is no router. Fixed paths use <code>==</code>, and paths with an id use a regular expression:</p>
+<pre class="php">
+} elseif ($method == 'PATCH' && preg_match('#^/cart/items/(\d+)$#', $path, $m)) {
+    // $m[0] = "/cart/items/5", $m[1] = "5"   (always a STRING)
+</pre>
+<div class="syntax"><span class="label">preg_match</span>
+<p><code>preg_match($pattern, $subject, $matches)</code> returns <code>1</code> if it matches, and fills <code>$matches</code> (passed <strong>by reference</strong>, see Appendix A). <code>#</code> is the delimiter, so <code>/</code> needs no escaping. <code>^</code> and <code>$</code> mean “the whole path”. <code>(\d+)</code> captures one or more digits.</p>
+</div>
+
+<h2>The checkout: the most important route</h2>
+<div class="predict"><span class="label">Predict, before you read on</span>
+<p>Read the code below slowly. Find <strong>at least three</strong> problems before you read the next page. Think about: two customers at the same time, a crash in the middle, and where the values in the SQL come from.</p>
+</div>
+<code-ref tag="stage-1" path="index.php" from="// check stock first ..." to="$orderId = $db->lastInsertId();"></code-ref>
+
+<h2>What is wrong with it</h2>
+<h3>Problem 1: the race condition (check-then-act)</h3>
+<p>Reading the stock and changing it are <strong>two separate statements</strong>. Between them, another request can run:</p>
+<table class="compact">
+  <tr><th>Time</th><th>Anna</th><th>Ben</th><th>Laptops available</th></tr>
+  <tr><td>1</td><td><code>SELECT available</code> → 1 ✓</td><td></td><td>1</td></tr>
+  <tr><td>2</td><td></td><td><code>SELECT available</code> → 1 ✓</td><td>1</td></tr>
+  <tr><td>3</td><td><code>UPDATE available - 1</code></td><td></td><td>0</td></tr>
+  <tr><td>4</td><td></td><td><code>UPDATE available - 1</code></td><td><strong>−1 → oversold</strong></td></tr>
+</table>
+<p>Both checks were true when they ran. The problem is the gap between the check and the action. In stage 2 the check moves <strong>inside</strong> the UPDATE.</p>
+
+<h3>Problem 2: no transaction</h3>
+<p>The checkout writes about six times: inventory, order, order items, cart. If the third write fails, the first two stay in the database. Stock is reserved, but no complete order exists. The fix is to wrap all writes in one <strong>transaction</strong>: all or nothing (the <em>A</em> in ACID).</p>
+
+<h3>Problem 3: SQL built from strings (SQL injection)</h3>
+<code-ref tag="stage-1" path="index.php" from="} elseif ($method == 'GET' && $path == '/cart') {" to="$cart = $db->query(&quot;SELECT * FROM carts WHERE user_id = $userId AND status = 'ACTIVE'&quot;)->fetch();" note="<code>$userId</code> comes directly from the <code>X-User-Id</code> header, which anyone can set to anything."></code-ref>
+
+<div class="tryit"><span class="label">Try it: SQL injection in your own app</span>
+<p>Start stage 1, place an order as Anna and one as Ben, then ask for Anna's orders with a poisoned header:</p>
+<pre class="bash">
+curl -H 'X-User-Id: 25 OR 1=1' localhost:8000/orders
+</pre>
+<p>The SQL becomes <code>... WHERE user_id = 25 OR 1=1 ...</code>, which is true for every row, so you see <strong>everyone's</strong> orders. Prepared statements (stage 2) make this impossible. The value is sent separately and is never read as SQL.</p>
+</div>
+
+<div class="syntax"><span class="label">String interpolation</span>
+<p>In double quotes, PHP replaces variables: <code>"user $userId"</code>. For array keys inside a string, use curly braces: <code>"{$it['quantity']}"</code>. Single quotes never interpolate: <code>'$x'</code> is literally dollar-x. Interpolation is fine for messages, but <strong>dangerous for SQL</strong>.</p>
+</div>
+
+<h3>Problem 4: no ownership check</h3>
+<code-ref tag="stage-1" path="index.php" from="// BUG ON PURPOSE" to="$db->exec(&quot;UPDATE cart_items SET quantity = &quot;"></code-ref>
+<p>The query looks for the item by id only. Ben can change Anna's cart by guessing item ids. This is called <strong>IDOR</strong> (Insecure Direct Object Reference), part of “Broken Access Control”, number 1 in the OWASP Top 10.</p>
+
+<h3>Problem 5: the client decides the payment</h3>
+<code-ref tag="stage-1" path="index.php" from="$ok = $body['succeed'] ?? true;" to="$db->exec(&quot;UPDATE orders SET status = 'CONFIRMED'"></code-ref>
+<p>The browser says “I paid”, and we believe it. In real life only the <strong>payment provider</strong> can say that, through a <strong>signed webhook</strong>. We keep this fake through all stages to stay small, but you must be able to say why it is wrong.</p>
+
+<h2>All 14 smells</h2>
+<p class="small">Each one is fixed in a later stage. The number in the last column tells you where.</p>
+<table class="compact">
+  <tr><th>#</th><th>Smell</th><th>Risk</th><th>Fixed in</th></tr>
+  <tr><td>1</td><td>one big file: routing, SQL, rules, JSON mixed</td><td>hard to change, impossible to test</td><td>2</td></tr>
+  <tr><td>2</td><td>SQL built with strings</td><td>SQL injection</td><td>2</td></tr>
+  <tr><td>3</td><td>copy-paste (“find or create cart” 4×)</td><td>fix in one place, bug stays in the others</td><td>2</td></tr>
+  <tr><td>4</td><td>magic strings <code>'ACTIVE'</code>, <code>'CONFIRMED'</code></td><td>typo = silent bug</td><td>2</td></tr>
+  <tr><td>5</td><td>no transaction in checkout</td><td>half-written data</td><td>2</td></tr>
+  <tr><td>6</td><td>check-then-act on stock</td><td>overselling</td><td>2 / 3</td></tr>
+  <tr><td>7</td><td>no ownership check on cart items</td><td>users change each other's carts</td><td>2</td></tr>
+  <tr><td>8</td><td>fake auth (client sends its id)</td><td>anyone is anyone</td><td>5 (resolver), real JWT later</td></tr>
+  <tr><td>9</td><td>client decides payment success</td><td>free orders</td><td>open (webhook)</td></tr>
+  <tr><td>10</td><td>no order state machine</td><td>confirm a cancelled order</td><td>3</td></tr>
+  <tr><td>11</td><td>no DB constraints (unique, check)</td><td>bad data from any bug</td><td>2</td></tr>
+  <tr><td>12</td><td>money as raw <code>int</code> + <code>/ 100</code> everywhere</td><td>unit mix-ups</td><td>3</td></tr>
+  <tr><td>13</td><td>500 handler shows <code>$e-&gt;getMessage()</code></td><td>leaks SQL and paths to attackers</td><td>2</td></tr>
+  <tr><td>14</td><td>no tests</td><td>every change is a gamble</td><td>2</td></tr>
+</table>
+
+<div class="say"><span class="label">Say it in English</span>
+<p>“The first version worked, but it mixed HTTP, SQL and business rules in one file. The two most dangerous bugs were a check-then-act race on the stock, which allows overselling, and a checkout without a transaction, which can leave half-written data.”</p>
+</div>
+
+<h2>Exercises</h2>
+<div class="exercise" id="ex-1-1"><span class="label">Exercise 1.1 · code reading</span>
+<p>In the payment route (lines 240–270), find two more smells from the table. Which numbers are they? <a href="#ans-1-1">Answer</a></p></div>
+<div class="exercise" id="ex-1-2"><span class="label">Exercise 1.2 · explain</span>
+<p>Why does <code>(int)$body['productId']</code> protect the product query in <code>POST /cart/items</code>, while <code>$userId</code> in the same route is still dangerous? <a href="#ans-1-2">Answer</a></p></div>
+<div class="exercise" id="ex-1-3"><span class="label">Exercise 1.3 · extra</span>
+<p>Stage 1 returns <code>401</code> for <code>GET /nope</code> without a header, but <code>404</code> with a header. Why? Is that good or bad? <a href="#ans-1-3">Answer</a></p></div>
+
+<div class="summary">
+<h2 notoc>Stage 1 in one page</h2>
+<div class="two">
+<div>
+<p><strong>What it is:</strong> one <code>index.php</code>, if/elseif routing, PDO with string SQL, <code>echo json_encode</code>.</p>
+<p><strong>Syntax learned:</strong> superglobals (<code>$_SERVER</code>), <code>php://input</code>, <code>json_decode(…, true)</code>, <code>??</code>, <code>preg_match</code> with captures, string interpolation, PDO <code>exec</code>/<code>query</code>/<code>fetch</code>.</p>
+</div>
+<div>
+<p><strong>Top 5 problems:</strong></p>
+<ol>
+  <li>check-then-act race → overselling</li>
+  <li>no transaction → half-written data</li>
+  <li>string SQL → injection (<code>25 OR 1=1</code>)</li>
+  <li>no ownership check → IDOR</li>
+  <li>client decides payment → never trust the frontend</li>
+</ol>
+</div>
+</div>
+</div>

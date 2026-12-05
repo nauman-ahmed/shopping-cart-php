@@ -1,0 +1,54 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-0">Appendix B</span>
+  <h1 toc="B · Review Q&amp;A">Review questions and model answers</h1>
+  <p class="lead">Questions a reviewer is likely to ask about this code. Cover the answer with your hand, answer out loud, then compare. The answers are short on purpose: say the core in 30 seconds, then let them ask for more.</p>
+</div>
+<div class="meta">
+  <b>How to use</b>Answer out loud, in English, before you read. Mark the ones you struggled with and repeat them on Monday evening.
+  <b>Time</b>about 30 minutes
+</div>
+</section>
+
+<h3>1. Walk me through what happens on <code>POST /checkout</code>.</h3>
+<p>Symfony routes to <code>CheckoutController</code>; the value resolver turns <code>X-User-Id</code> into a <code>CustomerId</code>. <code>CheckoutService</code> opens a transaction, gets the lines with current catalog prices through the <code>CheckoutSource</code> port, creates the order with <code>Order::place()</code>, which records <code>OrderPlaced</code>, saves it, and publishes the event. Inventory reserves stock and Cart checks itself out, in the same transaction. If stock is missing, everything rolls back and the listener returns 409. Otherwise the controller reads the order through the query side and returns 201.</p>
+
+<h3>2. How do you prevent overselling?</h3>
+<p>The rule “not more than available” is in <code>Stock::reserve()</code>. Concurrency is handled by optimistic locking: the update has <code>WHERE version = ?</code>, so if someone saved in between, zero rows change and we return 409. A <code>CHECK (available &gt;= 0)</code> constraint is the last safety net. For a very popular product I'd consider pessimistic locking (<code>SELECT … FOR UPDATE</code>) or a single atomic <code>UPDATE … WHERE available &gt;= ?</code>, which is what stage 2 did.</p>
+
+<h3>3. Why not Doctrine?</h3>
+<p>For this exercise I wanted the persistence to be explicit and the domain completely free of persistence concerns. The repositories are small, the SQL is visible, and the domain has no mapping attributes. In a real CHECK24 project I'd follow the team's standard. With Doctrine I'd use XML or PHP mapping so the entities stay clean, and keep repository interfaces in the domain.</p>
+
+<h3>4. Isn't this over-engineered?</h3>
+<p>For one developer and ten endpoints, yes, and the stages show I can also write the simple version. Strict boundaries pay off with several teams on one domain. I'd start with DDD lite and add strict boundaries where the domain or team size needs them.</p>
+
+<h3>5. Why are your event handlers synchronous?</h3>
+<p>With one database, running them in the same transaction gives strong consistency for free: if the reservation fails, there is no order. The code is already decoupled through events, so making <code>OrderConfirmed</code> async is configuration: a Messenger transport and a routing rule. <code>OrderPlaced</code> must stay synchronous unless I add a saga that cancels the order when the reservation fails.</p>
+
+<h3>6. How would you integrate a real payment provider?</h3>
+<p>Create the payment with the provider using an idempotency key per attempt (for example <code>order-7-attempt-1</code>), so retries can't charge twice. Never trust the browser's “success”. Confirm through the provider's <strong>webhook</strong>: verify the signature, check amount, currency and order, and store the provider's event id with a unique constraint so a repeated webhook is processed once. On a timeout, reconcile with the provider before retrying or releasing stock.</p>
+
+<h3>7. A user double-clicks “checkout”. What happens?</h3>
+<p>Today, the second request finds no active cart (the first one checked it out), so it gets 400 <code>EMPTY_CART</code>, or a conflict if both run at the same time. The proper fix is an <code>Idempotency-Key</code> header: store the key with the result in the same transaction, and return the stored result for a repeated key.</p>
+
+<h3>8. Why integer cents? Why a Money object?</h3>
+<p>Floats can't represent most decimals exactly; <code>0.1 + 0.2</code> is not <code>0.3</code>. Integer cents are exact. The <code>Money</code> value object adds safety: no negative amounts, no mixing currencies, and no adding a price to a quantity by accident.</p>
+
+<h3>9. Entity or value object: how do you decide? Why is Stock not part of Order?</h3>
+<p>If identity matters, it's an entity (cart item 501). If only the value matters, it's a value object (€5). <code>Stock</code> is its own aggregate because it has a different consistency boundary and much more contention: thousands of orders touch the same stock row. Putting it inside Order would lock unrelated orders together.</p>
+
+<h3>10. Why 404 for someone else's cart item, but 403 for someone else's order?</h3>
+<p>For cart items, 404 reveals nothing about other users' data. The 403 for orders comes from stage 1, and I kept it so the API stayed compatible during the refactoring. In a new API I'd probably use 404 for both.</p>
+
+<h3>11. How did you test it? What gives you confidence?</h3>
+<p>A pyramid: pure domain tests with no database (milliseconds), application tests with in-memory fakes for the ports, repository tests against in-memory SQLite, 33 end-to-end HTTP tests unchanged since stage 2, and an architecture test that enforces the layer rules. The security tests were written to fail on stage 1 first.</p>
+
+<h3>12. How did you use AI?</h3>
+<p class="muted small">Adapt this to what you really did.</p>
+<p>As a pair programmer, under control. I decided the design and the order of the stages, used AI to speed up typing and to review, and verified everything with tests. Every change had to pass the full suite, and I can explain each line. I don't accept code I can't defend. For example, a cart-clearing bug with <code>NOT IN (NULL)</code> was caught in review and now has its own test, and the test-database problem with <code>variables_order</code> showed up as failing tests. I checked the cause with a small script before fixing it.</p>
+
+<h3>13. What would you improve with more time?</h3>
+<p>The outbox relay with async handlers, real authentication with Symfony Security and JWT, a real payment webhook, an idempotency key on checkout, pagination on <code>GET /orders</code> (it has an N+1 query today), PostgreSQL, and PHPStan in CI.</p>
+
+<h3>14. What was the hardest part?</h3>
+<p>Deciding the module boundaries in stage 4, especially how checkout reaches into the cart and inventory without importing them. I solved it with a port for reading the cart and events for the side effects. The second hardest was keeping the API byte-for-byte compatible. The end-to-end tests caught a JSON key-order change that I would never have noticed.</p>

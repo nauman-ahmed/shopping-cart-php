@@ -1,0 +1,133 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-5">Stage 5 · Symfony 8.1</span>
+  <h1 toc="6 · Stage 5: Symfony">The framework at the edges</h1>
+  <p class="lead">Symfony replaces everything I built by hand: wiring, routing, request parsing, error handling and the event bus. Not a single Domain or Application class changes. That is the payoff of stage 4.</p>
+</div>
+<div class="meta">
+  <b>Code</b><code>git checkout stage-5</code><br><code>composer install && vendor/bin/phpunit</code><br><code>bin/console debug:router</code>
+  <b>Size</b>92 classes · 129 tests · Symfony 8.1.12
+  <b>You will learn</b>the service container, autowiring, <code>services.yaml</code>, attributes, <code>#[Route]</code>, <code>#[MapRequestPayload]</code>, value resolvers, kernel events, Messenger, <code>.env</code>.
+  <b>Time</b>about 50 minutes
+</div>
+</section>
+
+<div class="recall"><span class="label">Recall: stage 4</span>
+<ol>
+  <li>Name the four layers and the direction of dependencies.</li>
+  <li>Which three ways may modules use to talk to each other?</li>
+  <li>What problem does the transactional outbox solve?</li>
+</ol>
+<p class="small muted">Answers: ① Domain ← Application ← UI; Infrastructure implements the interfaces of the inner layers. ② shared ids, published events, ports + adapters. ③ Saving a change and announcing it atomically: no lost and no fake messages.</p>
+</div>
+
+<h2>What Symfony replaced</h2>
+<table>
+  <tr><th>Stage 4 (hand-made)</th><th>Stage 5 (Symfony)</th><th>Where</th></tr>
+  <tr><td>Kernel builds ~30 objects with <code>new</code></td><td><strong>DI container + autowiring</strong>; only interface → adapter choices are written down</td><td><code>config/services.yaml</code></td></tr>
+  <tr><td>Router with regexes</td><td><strong><code>#[Route]</code> attributes</strong> on controllers</td><td><code>src/*/UI/</code></td></tr>
+  <tr><td><code>Request::intField()</code></td><td><strong><code>#[MapRequestPayload]</code></strong> → typed, validated request DTOs</td><td><code>src/*/UI/Request/</code></td></tr>
+  <tr><td>Kernel checks <code>X-User-Id</code></td><td>a <strong>value resolver</strong> fills every <code>CustomerId $customer</code> argument</td><td><code>src/Http/CurrentCustomerResolver.php</code></td></tr>
+  <tr><td>try/catch in <code>Kernel::handle()</code></td><td>a <strong><code>kernel.exception</code> listener</strong></td><td><code>src/Http/ExceptionListener.php</code></td></tr>
+  <tr><td><code>SynchronousEventBus</code></td><td><strong>Symfony Messenger</strong> (<code>event.bus</code>)</td><td><code>MessengerEventBus</code>, <code>messenger.yaml</code></td></tr>
+  <tr><td><code>getenv('DB_PATH')</code></td><td><strong><code>.env</code></strong> + <code>%env(resolve:DB_PATH)%</code></td><td><code>.env</code></td></tr>
+</table>
+
+<h2>The kernel and the front controller</h2>
+<code-ref tag="stage-5" path="src/Kernel.php" from="final class Kernel extends BaseKernel" to="^}"></code-ref>
+<code-ref tag="stage-5" path="public/index.php" from="use App\Kernel;" note="Symfony Runtime reads <code>.env</code>, creates the Kernel with <code>APP_ENV</code> / <code>APP_DEBUG</code>, handles the request and sends the response."></code-ref>
+<p><code>MicroKernelTrait</code> loads <code>config/packages/*.yaml</code>, <code>config/services.yaml</code> and <code>config/routes.yaml</code>. I installed Symfony <strong>without Flex</strong>, so no recipe could overwrite files, and I wrote each config file myself, so I can explain every line.</p>
+<div class="syntax"><span class="label">trait</span>
+<p><code>use MicroKernelTrait;</code> inside a class <strong>copies the trait's methods</strong> into it. PHP has single inheritance (one <code>extends</code>), and traits are the way to reuse code across unrelated classes. They're useful for framework glue, but use them carefully in your own domain code.</p>
+</div>
+
+<h2>The service container: services.yaml</h2>
+<code-ref tag="stage-5" path="config/services.yaml" from="services:" to="- '../src/*/UI/Request/'"></code-ref>
+<ul>
+  <li><strong>autowire</strong>: Symfony reads each constructor's parameter types and injects matching services. This replaces about 30 <code>new</code> calls.</li>
+  <li><strong>autoconfigure</strong>: classes are tagged automatically by what they are: controller, value resolver, event listener.</li>
+  <li><strong>exclude</strong>: entities, value objects, events and DTOs are created with <code>new</code> by our code, never by the container.</li>
+</ul>
+<code-ref tag="stage-5" path="config/services.yaml" from="App\Shared\Application\TransactionManager:" to="App\Payment\Application\Port\Orders:" note="The only real decisions: which adapter implements which port. Swapping SQLite for PostgreSQL, or a fake for tests, means changing one line here."></code-ref>
+<code-ref tag="stage-5" path="config/services.yaml" from="    PDO:" to="arguments: ['%env(resolve:DB_PATH)%']" note="A service built by a <strong>factory</strong>: Symfony calls <code>Database::connect($path)</code>. <code>%env(resolve:DB_PATH)%</code> reads the environment variable and resolves <code>%kernel.project_dir%</code> inside it. The container check (<code>bin/console lint:container</code>) found that <code>class: PDO</code> was missing before any request ran."></code-ref>
+
+<div class="tryit"><span class="label">Try it: look inside the container</span>
+<pre class="bash">
+bin/console debug:container --show-arguments 'App\Ordering\Application\CheckoutService'
+bin/console debug:router
+bin/console debug:messenger
+bin/console lint:container
+</pre>
+</div>
+
+<h2>Controllers with attributes</h2>
+<code-ref tag="stage-5" path="src/Cart/UI/CartController.php" from="#[Route('/items', name: 'cart_add_item', methods: ['POST'])]" to="^    }"></code-ref>
+<code-ref tag="stage-5" path="src/Cart/UI/Request/AddCartItemRequest.php" from="final readonly class AddCartItemRequest" to="^}"></code-ref>
+<p>Symfony fills each argument through an <strong>argument value resolver</strong>:</p>
+<ul>
+  <li><code>CustomerId $customer</code> comes from our <code>CurrentCustomerResolver</code> (next section).</li>
+  <li><code>#[MapRequestPayload] AddCartItemRequest $body</code>: the JSON body is <strong>deserialized</strong> into the DTO and <strong>validated</strong>. A wrong type gives <code>400 "quantity: This value should be of type int."</code>.</li>
+  <li>The DTO checks the <strong>shape</strong> (types, positive id). The <strong>business rule</strong> “quantity &gt; 0” stays in the domain (<code>Quantity</code>). Two layers, two jobs.</li>
+</ul>
+<div class="two">
+<div class="syntax"><span class="label">attributes (PHP 8.0)</span>
+<p><code>#[Route('/cart')]</code> is <strong>structured metadata</strong> attached to a class, method, property or parameter. PHP itself does nothing with it; a framework reads it through reflection. Attributes replaced the old <code>@Route</code> docblock annotations.</p>
+</div>
+<div class="syntax"><span class="label">named arguments (PHP 8.0)</span>
+<p><code>new Response(status: 204)</code> and <code>#[MapRequestPayload(validationFailedStatusCode: 400)]</code> pass arguments <strong>by name</strong>. You can skip optional ones, and the call explains itself.</p>
+</div>
+</div>
+
+<h2>Authentication as an argument: the value resolver</h2>
+<code-ref tag="stage-5" path="src/Http/CurrentCustomerResolver.php" from="public function resolve(" to="^    }"></code-ref>
+<p>Any controller argument typed <code>CustomerId</code> is filled from the header, or the request stops with 401. A route without a <code>CustomerId</code> argument (<code>GET /products</code>) is public automatically. This is still fake auth: the real version is <strong>Symfony Security with a JWT authenticator</strong>, and this resolver would then read the logged-in user.</p>
+
+<h2>One place for errors: the exception listener</h2>
+<code-ref tag="stage-5" path="src/Http/ExceptionListener.php" from="public function __invoke(ExceptionEvent $event): void" to="^    }"></code-ref>
+<p>Symfony dispatches <code>kernel.exception</code> whenever a controller throws. Our listener keeps the JSON format identical to all earlier stages: domain exceptions go through the <code>ExceptionMapper</code>, Symfony HTTP exceptions keep their status (404 unknown route, 405 wrong method, 401, 400), and everything else is logged and becomes a generic 500.</p>
+
+<h2>Domain events on Symfony Messenger</h2>
+<code-ref tag="stage-5" path="src/Shared/Infrastructure/MessengerEventBus.php" from="public function publish(DomainEvent ...$events): void" to="^    }"></code-ref>
+<code-ref tag="stage-5" path="config/services.yaml" from="App\Inventory\Application\EventHandler\StockReservationHandler:" note="Handlers are registered with tags in YAML, <strong>not</strong> with <code>#[AsMessageHandler]</code>, so the Application layer stays free of Symfony."></code-ref>
+<ul>
+  <li>No transport is configured, so Messenger calls handlers <strong>synchronously</strong>, inside the current transaction. That is the same behaviour as stage 4.</li>
+  <li>Messenger wraps handler errors in <code>HandlerFailedException</code>. We <strong>unwrap</strong> it so <code>InsufficientStock</code> still becomes a 409.</li>
+  <li><code>MessageBusInterface $eventBus</code> uses <strong>named autowiring</strong>: the parameter name picks the bus called <code>event.bus</code>.</li>
+  <li><strong>Going async</strong> is only config: add a transport (Doctrine or RabbitMQ), route <code>OrderConfirmed</code> to it, and run <code>bin/console messenger:consume</code>.</li>
+</ul>
+
+<h2>A real bug from this stage: the tests used the wrong database</h2>
+<p>After switching to Symfony, 7 end-to-end tests failed: quantities piled up from test to test. I checked the cause instead of guessing. Under <code>php -S</code> with PHP's default <code>variables_order=GPCS</code>, environment variables are visible <strong>only</strong> through <code>getenv()</code>, not in <code>$_ENV</code> or <code>$_SERVER</code>. Symfony reads <code>$_ENV</code>/<code>$_SERVER</code>, so the default <code>DB_PATH</code> from <code>.env</code> won, and the tests wrote into the real <code>shop.sqlite</code>.</p>
+<code-ref tag="stage-5" path="tests/bootstrap.php" from="$server = proc_open(" to="^);"></code-ref>
+<div class="say"><span class="label">Say it in English</span>
+<p>“After adding Symfony, some tests failed because state leaked between them. I wrote a two-line script to see how environment variables reach PHP's built-in server, found that they were only in <code>getenv()</code>, and fixed it with <code>variables_order=EGPCS</code>. I prefer to verify the cause before changing code.”</p>
+</div>
+
+<h2>What did not change</h2>
+<p><strong>Every class in <code>src/*/Domain/</code> and <code>src/*/Application/</code> is the same as in stage 4.</strong> Symfony lives only in <code>UI/</code>, <code>Infrastructure/</code>, <code>src/Http/</code> and <code>config/</code>. The architecture test got a fourth rule: Domain and Application may not import <code>Symfony\</code>, <code>Doctrine\</code> or <code>Psr\</code>. It's green, with zero framework imports in the business code.</p>
+<div class="flow">              ┌──────────────── Symfony ────────────────┐
+HTTP ──► Router ─► Value resolvers ─► UI Controller ─► Application ─► Domain
+                   (CustomerId, DTO)                       │  ▲
+                                                           ▼  │ ports
+                                                    Infrastructure (PDO, Messenger adapter)</div>
+
+<h2>Exercises</h2>
+<div class="exercise" id="ex-5-1"><span class="label">Exercise 5.1 · read the container</span>
+<p>Run <code>bin/console debug:container --show-arguments 'App\Ordering\Application\CheckoutService'</code>. Which concrete class did Symfony inject for <code>CheckoutSource</code>, and which line of <code>services.yaml</code> decided it? <a href="#ans-5-1">Answer</a></p></div>
+<div class="exercise" id="ex-5-2"><span class="label">Exercise 5.2 · go async</span>
+<p>Write the Messenger config that makes <code>OrderConfirmed</code> asynchronous. What changes for the customer, and why is it fine for this event but <strong>not</strong> for <code>OrderPlaced</code>? <a href="#ans-5-2">Answer</a></p></div>
+<div class="exercise" id="ex-5-3"><span class="label">Exercise 5.3 · extra</span>
+<p>Why do the controllers pass <code>validationFailedStatusCode: 400</code> to <code>#[MapRequestPayload]</code>? What would happen without it? <a href="#ans-5-3">Answer</a></p></div>
+
+<div class="summary">
+<h2 notoc>Stage 5 in one page</h2>
+<div class="two">
+<div>
+<p><strong>Big ideas:</strong> container + autowiring (only port → adapter choices are configured) · <code>#[Route]</code> attributes · <code>#[MapRequestPayload]</code> DTOs (shape) vs domain (rules) · value resolver for <code>CustomerId</code> · <code>kernel.exception</code> listener · Messenger, sync now, async by config · <code>.env</code> + env processors · framework only at the edges, enforced by the architecture test.</p>
+</div>
+<div>
+<p><strong>Syntax learned:</strong> attributes, named arguments, traits, YAML service definitions, <code>%env()%</code>, named autowiring.</p>
+<p><strong>Interview line:</strong> “Adding Symfony didn't touch a single business class. That's the proof the layers were right.”</p>
+</div>
+</div>
+</div>

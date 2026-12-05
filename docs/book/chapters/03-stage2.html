@@ -1,0 +1,231 @@
+<section class="opener">
+<div>
+  <span class="stage-chip chip-2">Stage 2 · Clean code</span>
+  <h1 toc="3 · Stage 2: Clean code">Tests first, then layers</h1>
+  <p class="lead">Same API, same JSON, but every piece of code now has one clear home. We fix the dangerous bugs, and we prove the fixes with tests that fail on stage 1.</p>
+</div>
+<div class="meta">
+  <b>Code</b><code>git checkout stage-2</code><br><code>composer install</code><br><code>vendor/bin/phpunit</code>
+  <b>Size</b>32 classes · ~1,430 lines · 42 tests
+  <b>You will learn</b>characterization tests, layers, dependency injection, exceptions, transactions, atomic SQL, prepared statements, and most of modern PHP 8 syntax.
+  <b>Time</b>about 80 minutes
+</div>
+</section>
+
+<div class="recall"><span class="label">Recall: stage 1</span>
+<ol>
+  <li>What does <code>$a ?? $b</code> return, and why is it safer than <code>$a ? $a : $b</code>?</li>
+  <li>Explain in two sentences why two customers can both buy the last laptop in stage 1.</li>
+  <li>Where does a JSON request body come from in plain PHP?</li>
+</ol>
+<p class="small muted">Answers: ① <code>$a</code> unless it is missing/null, no warning for missing keys. ② The stock check and the update are separate statements, so both checks can pass before either update runs. ③ <code>file_get_contents('php://input')</code>.</p>
+</div>
+
+<h2>Step 1: write tests before you change anything</h2>
+<p>The most important decision in this stage happens <strong>before</strong> any refactoring. I wrote <strong>28 end-to-end tests</strong> against the messy stage-1 code. They start the real app, send real HTTP requests and check status codes and JSON. They all passed on stage 1, so they describe how the app behaves <em>today</em>. Tests like this are called <strong>characterization tests</strong>.</p>
+<code-ref tag="stage-2" path="tests/E2E/CheckoutTest.php" from="public function testSecondBuyerOfLastLaptopGets409" to="^    }"></code-ref>
+<p>After that, every refactoring step is safe: if a test turns red, I broke something. This happened for real. After splitting the code, 2 tests failed because the <code>+</code> operator had silently changed the <strong>order of keys</strong> in the JSON (see the syntax box on array_merge). Without the tests, a client would have found it first.</p>
+
+<div class="say"><span class="label">Say it in English</span>
+<p>“Before refactoring, I wrote characterization tests against the old code. They describe the current behaviour, so I could change the inside without changing what the client sees. They even caught a JSON key-order change I didn't notice.”</p>
+</div>
+
+<h3>How the end-to-end tests run</h3>
+<code-ref tag="stage-2" path="tests/bootstrap.php" from="$server = proc_open(" to="^);" note="PHPUnit starts <code>php -S</code> on a random port with a throw-away SQLite file. Each test's <code>setUp()</code> deletes that file, so every test starts with fresh demo data."></code-ref>
+
+<h2>Step 2: split by technical job</h2>
+<div class="two">
+<div class="flow">public/index.php      start the app
+src/Kernel.php        wiring + routes + errors
+src/Http/             Request, JsonResponse, Router
+src/Controller/       read HTTP, call service, shape JSON
+src/Service/          business rules
+src/Repository/       SQL only
+src/Database/         PDO + TransactionManager
+src/Enum/             CartStatus, OrderStatus, ...
+src/Exception/        ApiException + 400/401/403/404/409
+database/schema.sql   tables, constraints, demo data</div>
+<div>
+<p>Each layer only talks to the one below it:</p>
+<div class="flow">Controller  ─►  Service  ─►  Repository  ─►  DB
+ (HTTP)         (rules)       (SQL)</div>
+<ul>
+  <li>a controller never writes SQL</li>
+  <li>a repository never decides a business rule</li>
+  <li>a service never knows about HTTP or JSON</li>
+</ul>
+<p><strong>Why:</strong> you can find things (a checkout rule lives in <code>CheckoutService</code>), change one part without breaking others, and test parts alone.</p>
+</div>
+</div>
+
+<h3>Following one request: POST /checkout</h3>
+<code-ref tag="stage-2" path="public/index.php" from="use App\Database\Database;" note="The entry point is 4 lines. Everything else is a class, loaded automatically by Composer."></code-ref>
+
+<div class="two">
+<div class="syntax"><span class="label">namespace, use, autoloading</span>
+<p><code>namespace App\Service;</code> puts a class in a “folder” of names. <code>use App\Service\CartService;</code> imports it, so you can write the short name.</p>
+<p><strong>PSR-4</strong> autoloading (<code>"App\\": "src/"</code> in <code>composer.json</code>) maps <code>App\Service\CartService</code> to <code>src/Service/CartService.php</code>. The first time a class is used, Composer <code>require</code>s the file. That means no manual <code>require</code> lines.</p>
+</div>
+<div class="syntax"><span class="label">declare(strict_types=1)</span>
+<p>Without it, PHP quietly converts types: passing <code>"5"</code> to an <code>int</code> parameter works, and so does passing <code>"5 apples"</code> (with a warning). With strict types, a wrong scalar type throws a <code>TypeError</code>. It applies to calls made <strong>from</strong> the file that declares it. It's on the first line of every file in this project.</p>
+</div>
+</div>
+
+<code-ref tag="stage-2" path="src/Kernel.php" from="public function handle(Request $request): JsonResponse" to="^    }"></code-ref>
+<p>The Kernel finds the route, checks the user, and calls the controller. It catches errors <strong>in one place</strong> for the whole app (more in “Exceptions” below).</p>
+
+<code-ref tag="stage-2" path="src/Controller/CheckoutController.php" from="public function checkout(Request $request): JsonResponse" to="^    }" note="A <strong>thin controller</strong>: no if-statements, no SQL. It reads the user, calls the service, and turns cents into euros for the JSON."></code-ref>
+
+<h2>Dependency injection, by hand</h2>
+<code-ref tag="stage-2" path="src/Kernel.php" from="$transactions = new TransactionManager($pdo);" to="$payment = new PaymentController(new PaymentService("></code-ref>
+<p>A class <strong>receives</strong> what it needs through its constructor. It never creates its own dependencies, and it never uses a global <code>$db</code>. This is <strong>dependency injection (DI)</strong>. The Kernel is the only place that calls <code>new</code> for services. That place is called the <strong>composition root</strong>.</p>
+<ul>
+  <li><strong>Visible dependencies:</strong> read a constructor and you know what the class needs.</li>
+  <li><strong>Testable:</strong> a test can pass something else, for example an in-memory database.</li>
+  <li><strong>No hidden global state.</strong></li>
+</ul>
+<p>In stage 5, Symfony's container does this wiring automatically (<em>autowiring</em>). Knowing the manual version is what lets you explain the automatic one.</p>
+
+<div class="syntax"><span class="label">Constructor promotion, readonly, final</span>
+<pre class="php">
+final class CheckoutService
+{
+    public function __construct(
+        private readonly CartRepository $carts,      // declares AND assigns the property
+        private readonly TransactionManager $transactions,
+    ) {
+    }
+}
+</pre>
+<ul>
+  <li><strong>Constructor promotion</strong> (PHP 8.0): a visibility keyword in the parameter list declares the property and assigns it in one line.</li>
+  <li><strong><code>readonly</code></strong> (PHP 8.1): it can be set only once, inside the class. A service should never swap its dependencies halfway through a request.</li>
+  <li><strong><code>final</code></strong>: no other class may extend it. That prevents fragile inheritance; you prefer composition.</li>
+</ul>
+</div>
+
+<h2>The four big fixes</h2>
+<h3>Fix 1: a transaction around the checkout</h3>
+<code-ref tag="stage-2" path="src/Database/TransactionManager.php" from="public function run(callable $work): mixed" to="^    }"></code-ref>
+<p>Either <strong>all</strong> writes are saved (<code>commit</code>), or <strong>none</strong> are (<code>rollBack</code>). After the rollback we <code>throw $e</code> again, so the Kernel still sees the original error. This is called <strong>re-throwing</strong>. The checkout service runs inside it:</p>
+<code-ref tag="stage-2" path="src/Service/CheckoutService.php" from="return $this->transactions->run(function () use ($userId): array {" to="^        });"></code-ref>
+
+<div class="syntax"><span class="label">Closures, use, callable</span>
+<p><code>function () use ($userId) { ... }</code> is an <strong>anonymous function</strong> (closure). <code>use</code> copies outer variables into it, <strong>by value</strong>. Inside a class, <code>$this</code> is available automatically. The parameter type <code>callable</code> accepts closures, function names, and <code>[$object, 'method']</code>. The short form <code>fn ($x) =&gt; $x * 2</code> (arrow function) captures outer variables automatically, but it can only hold one expression.</p>
+</div>
+
+<div class="tryit"><span class="label">Try it: the rollback test</span>
+<p>Open <code>tests/E2E/CheckoutTest.php</code> and find <code>testFailedCheckoutReservesNothing</code>. Anna's cart has 2 mice (in stock) and 1 cable (out of stock). The mouse is reserved first, then the cable fails, and the rollback puts the mice back. Available stays at 50.</p>
+</div>
+
+<h3>Fix 2: atomic stock reservation, no more overselling</h3>
+<code-ref tag="stage-2" path="src/Repository/InventoryRepository.php" from="public function reserve(int $productId, int $quantity): bool" to="^    }"></code-ref>
+<p>The check (<code>available &gt;= :qty</code>) and the change are now <strong>one SQL statement</strong>. The database guarantees nobody runs between them. Not enough stock means the <code>WHERE</code> matches 0 rows, so <code>rowCount()</code> is 0 and we return <code>false</code>. As an extra safety net, the schema has <code>CHECK (available &gt;= 0)</code>. Even buggy future code cannot store negative stock. This is <strong>defence in depth</strong>.</p>
+
+<h3>Fix 3: compare-and-set against double payment</h3>
+<code-ref tag="stage-2" path="src/Repository/OrderRepository.php" from="public function changeStatus" to="^    }"></code-ref>
+<p>The same idea: “change the status <strong>only if</strong> it is still <code>PENDING_PAYMENT</code>”. Two parallel payment requests: the first changes one row, the second changes none, so it gets 409.</p>
+
+<div class="say"><span class="label">Say it in English</span>
+<p>“I prevent overselling with an atomic conditional update: <code>UPDATE … SET available = available − 1 WHERE available &gt;= 1</code>. If no row changes, the product is out of stock. The check and the change cannot be separated by another request.”</p>
+</div>
+
+<h3>Fix 4: prepared statements and ownership checks</h3>
+<code-ref tag="stage-2" path="src/Repository/CartRepository.php" from="public function findItemForUser" to="^    }"></code-ref>
+<ul>
+  <li><strong>Prepared statement:</strong> the SQL and the values travel <strong>separately</strong>. The database never reads a value as SQL, so <code>25 OR 1=1</code> is just a strange string.</li>
+  <li><strong>Ownership is part of the query:</strong> Ben asking for Anna's item finds nothing, so he gets 404. Why 404 and not 403? A 403 would tell Ben “this item exists, but it isn't yours”. A 404 reveals nothing.</li>
+</ul>
+<code-ref tag="stage-2" path="src/Http/Request.php" from="private static function parseUserId" to="^    }" note="Second layer of protection: the header must be a positive whole number, or the user counts as “not logged in”."></code-ref>
+
+<h2>Exceptions: throw deep, catch once</h2>
+<p>This was one of your weak spots in interview 1. Read this section twice.</p>
+<div class="flow">RuntimeException                  (PHP built-in)
+ └─ ApiException                   abstract: errorCode, message, details, statusCode()
+     ├─ BadRequestException        400   invalidInput(), emptyCart()
+     ├─ UnauthenticatedException   401   missingUser()
+     ├─ ForbiddenException         403   notYourOrder()
+     ├─ NotFoundException          404   product(), cartItem(), order(), route()
+     └─ ConflictException          409   insufficientStock(), invalidOrderState()</div>
+<code-ref tag="stage-2" path="src/Exception/ConflictException.php" from="final class ConflictException extends ApiException"></code-ref>
+<ol>
+  <li>Deep inside a service, a rule fails: <code>throw ConflictException::insufficientStock(…)</code>.</li>
+  <li>The exception <strong>jumps up</strong> through all layers. No controller needs a try/catch.</li>
+  <li>The Kernel catches it. An <code>ApiException</code> is an <strong>expected</strong> error, and it becomes clear JSON. Anything else (<code>Throwable</code>) is an <strong>unexpected</strong> bug: it gets logged, and the client sees a generic 500 with no internals.</li>
+</ol>
+
+<div class="two">
+<div class="syntax"><span class="label">Named constructors</span>
+<p><code>NotFoundException::product(101)</code> reads like English and keeps each error code in <strong>one</strong> place. You cannot mistype <code>'PRODUCT_NOT_FOUND'</code> in two files. A <code>public static function</code> that returns <code>new self(…)</code> is called a <strong>named constructor</strong> or static factory.</p>
+</div>
+<div class="syntax"><span class="label">throw as an expression</span>
+<p>Since PHP 8.0, <code>throw</code> can stand where a value is expected:</p>
+<pre class="php">
+$order = $this->orders->find($id) ?? throw NotFoundException::order($id);
+</pre>
+<p>“Use the value, or throw if it is null.” One line instead of an <code>if</code>.</p>
+</div>
+</div>
+
+<h2>Enums instead of magic strings</h2>
+<div class="two">
+<code-ref tag="stage-2" path="src/Enum/OrderStatus.php" from="enum OrderStatus: string" to="^}"></code-ref>
+<div class="syntax"><span class="label">Backed enums (PHP 8.1)</span>
+<p>A <strong>typo</strong> like <code>'PENDING_PAYMNET'</code> was a silent bug. <code>OrderStatus::PendingPaymnet</code> is a fatal error immediately.</p>
+<ul>
+  <li><code>: string</code> makes it a <strong>backed</strong> enum. Each case has a value for the database.</li>
+  <li><code>OrderStatus::Confirmed-&gt;value</code> gives <code>'CONFIRMED'</code>.</li>
+  <li><code>OrderStatus::from('CONFIRMED')</code> converts back; <code>tryFrom()</code> returns <code>null</code> instead of throwing.</li>
+  <li>Parameters can require a real status: <code>function changeStatus(int $id, OrderStatus $to)</code>.</li>
+</ul>
+</div>
+</div>
+
+<h2>The database protects itself</h2>
+<code-ref tag="stage-2" path="database/schema.sql" from="-- a user can have many old carts" to="UNIQUE (cart_id, product_id)"></code-ref>
+<p>A <strong>partial unique index</strong> allows only one <code>ACTIVE</code> cart per user. <code>CHECK (quantity &gt; 0)</code> and <code>UNIQUE (cart_id, product_id)</code> stop bad data even when the PHP code has a bug.</p>
+
+<h2>Small syntax you will meet in stage 2</h2>
+<table class="compact">
+  <tr><th style="width:62mm">Code</th><th>Meaning</th></tr>
+  <tr><td><code>$cart-&gt;show(...)</code></td><td><strong>first-class callable</strong> (PHP 8.1): a reference to the method, not a call. Used to register routes.</td></tr>
+  <tr><td><code>['error' =&gt; $c, ...$e-&gt;details()]</code></td><td><strong>array unpacking</strong> with string keys (PHP 8.1): merge another array into this one.</td></tr>
+  <tr><td><code>array_merge($row, ['price' =&gt; 25])</code></td><td>overwrite a key but <strong>keep the key order</strong>. <code>['price' =&gt; 25] + $row</code> puts <code>price</code> first. This is the bug the tests caught.</td></tr>
+  <tr><td><code>static fn (array $p): array =&gt; …</code></td><td>arrow function. <code>static</code> means it doesn't capture <code>$this</code> (a little faster and safer).</td></tr>
+  <tr><td><code>?int</code>, <code>int|float</code>, <code>mixed</code></td><td>nullable type, union type (PHP 8.0), any type.</td></tr>
+  <tr><td><code>filter_var($x, FILTER_VALIDATE_INT, …)</code></td><td>validate input; returns <code>false</code> when invalid.</td></tr>
+  <tr><td><code>/** @return list&lt;array{id:int}&gt; */</code></td><td>PHPDoc shapes: PHP ignores them, but static analysers like PHPStan check them.</td></tr>
+</table>
+
+<h2>Proof: the security tests</h2>
+<p>I added 5 security tests (for example “Ben cannot change Anna's cart item”, “<code>25 OR 1=1</code> gets 401”). I ran them against the stage-1 code too: <strong>all 5 fail on stage 1 and pass on stage 2</strong>. A fix you can't show failing first is only a claim.</p>
+
+<div class="warn"><span class="label">What is still not great (the setup for stage 3)</span>
+<ul>
+  <li><strong>Anemic model:</strong> data is plain arrays, and the rules live in services. Nothing stops other code from writing <code>quantity = -5</code> into an array.</li>
+  <li>Services throw exceptions named after <strong>HTTP</strong> (<code>ConflictException</code>), so business code knows about HTTP.</li>
+  <li>Money is still a plain <code>int</code>.</li>
+</ul>
+</div>
+
+<h2>Exercises</h2>
+<div class="exercise" id="ex-2-1"><span class="label">Exercise 2.1 · test first</span>
+<p>On a new branch from <code>stage-2</code>: make <code>DELETE /cart/items/{id}</code> return <strong>404</strong> when the item is not in your cart. Write the failing E2E test first, then change repository, service and controller. Which property of DELETE do you lose, and is that acceptable? <a href="#ans-2-1">Answer</a></p></div>
+<div class="exercise" id="ex-2-2"><span class="label">Exercise 2.2 · find the layer</span>
+<p>Where would each change go: controller, service or repository? (a) Free shipping above €100. (b) Accept <code>"qty"</code> as an alias for <code>"quantity"</code> in the JSON. (c) Use PostgreSQL's <code>SELECT … FOR UPDATE</code>. <a href="#ans-2-2">Answer</a></p></div>
+<div class="exercise" id="ex-2-3"><span class="label">Exercise 2.3 · extra</span>
+<p>Why does <code>CheckoutService</code> call <code>available()</code> <em>after</em> <code>reserve()</code> returned <code>false</code>, instead of reading the stock first? <a href="#ans-2-3">Answer</a></p></div>
+
+<div class="summary">
+<h2 notoc>Stage 2 in one page</h2>
+<div class="two">
+<div>
+<p><strong>Big ideas:</strong> characterization tests first · layers Controller → Service → Repository · DI by hand in a composition root · one place for errors · transaction (all or nothing) · atomic conditional UPDATE · compare-and-set · prepared statements · ownership in the WHERE · DB constraints.</p>
+<p><strong>Interview line:</strong> “Tests first, then refactor. Five security tests fail on the old code and pass on the new.”</p>
+</div>
+<div>
+<p><strong>Syntax learned:</strong> <code>declare(strict_types=1)</code>, namespaces + PSR-4, constructor promotion, <code>readonly</code>, <code>final</code>, backed enums, named constructors, <code>?? throw</code>, closures + <code>use</code>, arrow functions, first-class callables, array unpacking, union and nullable types, <code>array_merge</code> vs <code>+</code>.</p>
+<p><strong>Still weak:</strong> anemic model, HTTP-named exceptions, money as <code>int</code>.</p>
+</div>
+</div>
+</div>

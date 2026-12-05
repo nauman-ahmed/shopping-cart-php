@@ -1,0 +1,71 @@
+<section class="cover">
+  <div class="kicker">A hands-on refactoring book · PHP 8.6 · Symfony 8.1</div>
+  <h1 notoc>From Messy PHP<br>to Strict DDD on Symfony</h1>
+  <div class="sub">One shopping cart and checkout API, rebuilt five times. Learn the syntax, the patterns and the reasons, one stage at a time, with the real code from the <code style="background:rgba(255,255,255,.15);color:#fff">shopping-cart-php</code> repository.</div>
+  <div class="stages">
+    <span class="stage-chip chip-1">1 · Messy</span>
+    <span class="stage-chip chip-2">2 · Clean code</span>
+    <span class="stage-chip chip-3">3 · DDD lite</span>
+    <span class="stage-chip chip-4">4 · Strict DDD</span>
+    <span class="stage-chip chip-5">5 · Symfony</span>
+  </div>
+  <div class="who">Written for Nauman Ahmed · preparation for the CHECK24 on-site day, Tuesday 8 December 2026</div>
+</section>
+
+<h1 id="contents" notoc>Contents</h1>
+<toc></toc>
+<span class="toc-end">endofcontentsmarker</span>
+
+<h1 id="how-to-use">How to use this book</h1>
+
+<p>This is not a book to read from start to end like a novel. It is a <strong>workbook</strong>. You learn the most when you <em>do</em> something before you read the answer. Every chapter uses the same small set of tools:</p>
+
+<table class="compact">
+  <tr><th style="width:30mm">Box</th><th>What you do</th><th style="width:55mm">Why it helps</th></tr>
+  <tr><td><span class="box recall" style="display:inline-block;margin:0;padding:1mm 2mm"><span class="label" style="margin:0">Recall</span></span></td><td>Answer 3 questions about the <em>previous</em> chapter, from memory, before you read on.</td><td>Remembering is what makes knowledge stay.</td></tr>
+  <tr><td><span class="box predict" style="display:inline-block;margin:0;padding:1mm 2mm"><span class="label" style="margin:0">Predict</span></span></td><td>Look at the old code and find the problems <em>yourself</em> first.</td><td>This is exactly what the code review on Tuesday asks of you.</td></tr>
+  <tr><td><span class="box syntax" style="display:inline-block;margin:0;padding:1mm 2mm"><span class="label" style="margin:0">Syntax</span></span></td><td>A PHP feature explained at the moment it first appears in the code.</td><td>Syntax sticks when you see why it is used.</td></tr>
+  <tr><td><span class="box say" style="display:inline-block;margin:0;padding:1mm 2mm"><span class="label" style="margin:0">Say it in English</span></span></td><td>Read the sentence <strong>out loud</strong>, twice. Then say it in your own words.</td><td>The review is spoken and the team language is English.</td></tr>
+  <tr><td><span class="box tryit" style="display:inline-block;margin:0;padding:1mm 2mm"><span class="label" style="margin:0">Try it</span></span></td><td>Run a command in the repo and look at the result.</td><td>You trust what you have seen work.</td></tr>
+  <tr><td><span class="box exercise" style="display:inline-block;margin:0;padding:1mm 2mm"><span class="label" style="margin:0">Exercise</span></span></td><td>A small coding task. Answers are in Appendix C.</td><td>Typing code yourself beats reading it.</td></tr>
+</table>
+
+<h2>The repository is part of the book</h2>
+<p>Every code sample is taken directly from a git tag of the project, with the file path and line numbers above it. Keep the project open next to this PDF:</p>
+<pre class="bash">
+cd ~/Desktop/Programming/shopping-cart-php
+git checkout stage-2        # jump to the code of a chapter (read-only)
+composer install            # needed again after switching between stage 4 and stage 5
+vendor/bin/phpunit          # run the tests of that stage
+git diff stage-2 stage-3 --stat   # what changed between two stages
+git checkout main           # always come back here at the end
+</pre>
+
+<div class="warn"><span class="label">Before you switch stages</span>
+<p>Delete <code>shop.sqlite</code> when you change stage (<code>rm -f shop.sqlite</code>). The database schema changes between stages, and an old file causes confusing errors. Stage 1 has no Composer and no tests. Run it with <code>php -S localhost:8000 index.php</code>.</p></div>
+
+<h2>Reading plan: Sunday and Monday</h2>
+<div class="two">
+<div>
+<h3>Sunday, about 4 hours</h3>
+<ul>
+  <li>Chapter 1: the system (20 min)</li>
+  <li>Chapter 2: stage 1, messy PHP (40 min)</li>
+  <li>Chapter 3: stage 2, clean code (80 min) + exercises 2.1 and 2.2</li>
+  <li>Chapter 4: stage 3, DDD lite (70 min) + exercise 3.1</li>
+  <li>Appendix A: your interview 1 weak spots (30 min)</li>
+</ul>
+</div>
+<div>
+<h3>Monday (travel day), about 3.5 hours</h3>
+<ul>
+  <li>Chapter 5: stage 4, strict DDD (80 min) + exercise 4.1</li>
+  <li>Chapter 6: stage 5, Symfony (50 min)</li>
+  <li>Chapter 7: looking back (15 min)</li>
+  <li>Appendix B: review Q&amp;A, out loud (30 min)</li>
+  <li>On the train: reread the five one-page summaries</li>
+</ul>
+</div>
+</div>
+<p class="muted small">If you are short on time, do the Predict boxes, the Say-it boxes and the chapter summaries. Skip the exercises marked “extra”.</p>
+

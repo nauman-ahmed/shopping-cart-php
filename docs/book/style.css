@@ -1,0 +1,148 @@
+/* 16:10 page: fills a laptop screen with "fit to page" */
+@page {
+  size: 230mm 144mm;
+  margin: 13mm 19mm 14mm;
+  @bottom-right { content: counter(page); font: 8.5pt -apple-system, "Helvetica Neue", sans-serif; color: #8a8f98; }
+  @bottom-left { content: "From Messy PHP to Strict DDD on Symfony"; font: 8pt -apple-system, "Helvetica Neue", sans-serif; color: #b0b4ba; }
+}
+@page cover { margin: 0; @bottom-right { content: none; } @bottom-left { content: none; } }
+
+:root {
+  --ink: #1d2128;
+  --muted: #5d6470;
+  --line: #e3e6ea;
+  --accent: #2f5bd3;
+  --accent-soft: #eef2fd;
+  --s1: #c2410c; --s2: #a16207; --s3: #15803d; --s4: #0f766e; --s5: #6d28d9;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  font: 10.6pt/1.5 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  margin: 0;
+  hyphens: auto;
+  text-rendering: optimizeLegibility;
+}
+p { margin: 0 0 2.4mm; }
+ul, ol { margin: 0 0 2.6mm; padding-left: 6mm; }
+li { margin: 0.6mm 0; }
+strong { font-weight: 650; }
+a { color: var(--accent); text-decoration: none; }
+code { font: 0.86em/1 "SF Mono", Menlo, Consolas, monospace; background: #f3f4f6; padding: 0.3mm 1mm; border-radius: 1mm; color: #24292f; }
+hr { border: 0; border-top: 0.3mm solid var(--line); margin: 4mm 0; }
+
+/* ---------- headings */
+h1, h2, h3 { font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; break-after: avoid; }
+h1 { break-before: page; font-size: 21pt; margin: 0 0 4mm; }
+h2 { font-size: 14pt; margin: 6mm 0 2.5mm; color: #111; }
+h3 { font-size: 11.5pt; margin: 4.5mm 0 1.5mm; }
+h2 + p, h3 + p { break-before: avoid; }
+.kicker { font-size: 9pt; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 1mm; }
+
+/* ---------- chapter opener */
+.opener { break-before: page; display: grid; grid-template-columns: 1fr 70mm; gap: 10mm; align-items: start; }
+.opener h1 { break-before: avoid; font-size: 26pt; margin-bottom: 2mm; }
+.opener .lead { font-size: 12pt; color: #333; line-height: 1.45; }
+.opener .meta { border-left: 0.6mm solid var(--line); padding-left: 5mm; font-size: 9.3pt; color: var(--muted); }
+.opener .meta b { color: var(--ink); display: block; margin-top: 2mm; }
+.opener .meta code { font-size: 8.3pt; }
+.stage-chip { display: inline-block; font: 600 8.5pt/1 -apple-system, sans-serif; color: #fff; padding: 1.4mm 2.6mm; border-radius: 10mm; letter-spacing: 0.04em; }
+.chip-1 { background: var(--s1); } .chip-2 { background: var(--s2); } .chip-3 { background: var(--s3); } .chip-4 { background: var(--s4); } .chip-5 { background: var(--s5); } .chip-0 { background: #475569; }
+
+/* ---------- learning boxes */
+
+.box, .recall, .predict, .syntax, .say, .warn, .exercise, .tryit { border-radius: 2mm; padding: 3mm 4mm 2mm; margin: 3mm 0 3.5mm; break-inside: avoid; font-size: 10pt; }
+.box > .label, .recall > .label, .predict > .label, .syntax > .label, .say > .label, .warn > .label, .exercise > .label, .tryit > .label { font: 700 8pt/1 -apple-system, sans-serif; letter-spacing: 0.09em; text-transform: uppercase; margin-bottom: 1.8mm; display: block; }
+:is(.box,.recall,.predict,.syntax,.say,.warn,.exercise,.tryit) :is(p,ul,ol):last-child { margin-bottom: 1mm; }
+.recall  { background: #f5f3ff; border-left: 1.2mm solid #7c3aed; } .recall .label { color: #6d28d9; }
+.predict { background: #fff7ed; border-left: 1.2mm solid #f97316; } .predict .label { color: #c2410c; }
+.syntax  { background: #eff6ff; border-left: 1.2mm solid #3b82f6; } .syntax .label { color: #1d4ed8; }
+.say     { background: #f0fdf4; border-left: 1.2mm solid #22c55e; } .say .label { color: #15803d; }
+.say p { font-style: italic; }
+.warn    { background: #fef2f2; border-left: 1.2mm solid #ef4444; } .warn .label { color: #b91c1c; }
+.exercise{ background: #fefce8; border-left: 1.2mm solid #eab308; } .exercise .label { color: #a16207; }
+.tryit   { background: #f8fafc; border: 0.3mm dashed #94a3b8; } .tryit .label { color: #475569; }
+.syntax .label::before { content: "PHP · "; }
+
+/* ---------- code */
+figure.code { margin: 2.5mm 0 3.5mm; break-inside: avoid; border: 0.3mm solid var(--line); border-radius: 1.6mm; overflow: hidden; }
+figure.code figcaption { background: #f6f7f9; border-bottom: 0.3mm solid var(--line); padding: 1.3mm 3mm; font: 8pt/1.3 -apple-system, sans-serif; color: var(--muted); display: flex; gap: 2.5mm; }
+figcaption .tag { font-weight: 700; color: var(--accent); }
+figcaption .path { font-family: "SF Mono", Menlo, monospace; color: #374151; }
+figcaption .lines { margin-left: auto; }
+.hl { margin: 0; }
+.hl pre { margin: 0; padding: 2.4mm 3mm; font: 8.3pt/1.42 "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; background: #fff; }
+figure.code.small { border-color: #dfe3e8; }
+figure.code.small .hl pre { background: #fbfbfc; }
+.hl .linenos { color: #b4b9c1; padding-right: 2.2mm; user-select: none; }
+.code-note { font-size: 8.8pt; color: var(--muted); padding: 1.6mm 3mm; border-top: 0.3mm solid var(--line); background: #fcfcfd; }
+:is(.recall,.predict,.syntax,.say,.warn,.exercise,.tryit) figure.code { margin: 1.5mm 0 2mm; }
+
+/* ---------- tables */
+table { width: 100%; border-collapse: collapse; margin: 2.5mm 0 4mm; font-size: 9.3pt; break-inside: avoid; }
+th, td { text-align: left; vertical-align: top; padding: 1.4mm 2.2mm; border-bottom: 0.3mm solid var(--line); }
+th { font-weight: 650; background: #f6f7f9; border-bottom: 0.4mm solid #d5d9df; }
+td code, th code { font-size: 0.84em; }
+table.compact td, table.compact th { padding: 1mm 2mm; }
+
+/* ---------- layout helpers */
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; align-items: start; }
+.two > * { min-width: 0; }
+.page-break { break-before: page; }
+.keep { break-inside: avoid; }
+.muted { color: var(--muted); }
+.small { font-size: 9pt; }
+.center { text-align: center; }
+
+/* ---------- diagrams */
+.flow { font: 8.6pt/1.45 "SF Mono", Menlo, monospace; background: #fbfbfd; border: 0.3mm solid var(--line); border-radius: 1.6mm; padding: 3mm 4mm; white-space: pre; margin: 2.5mm 0 3.5mm; break-inside: avoid; color: #273142; }
+svg.diagram { display: block; margin: 2mm auto 4mm; max-width: 100%; }
+
+/* ---------- summary page */
+.summary { border: 0.4mm solid var(--line); border-radius: 2.5mm; padding: 4mm 6mm; break-inside: avoid; background: #fcfcfd; }
+.summary h2 { margin-top: 0; }
+.summary .two ul { margin-bottom: 0; }
+
+/* ---------- table of contents */
+ol.toc { list-style: none; padding: 0; margin: 0; columns: 2; column-gap: 12mm; font-size: 9.6pt; }
+ol.toc li { break-inside: avoid; margin: 0; }
+ol.toc a { display: flex; color: var(--ink); padding: 0.55mm 0; }
+ol.toc .t { flex: 0 1 auto; }
+ol.toc .dots { flex: 1 1 auto; border-bottom: 0.3mm dotted #c3c8cf; margin: 0 1.5mm 1.2mm; }
+ol.toc .n { flex: 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+ol.toc .toc1 { font-weight: 650; margin-top: 2mm; }
+ol.toc .toc2 { padding-left: 4mm; color: #333; }
+
+/* ---------- cover */
+.cover { page: cover; height: 144mm; width: 230mm; display: flex; flex-direction: column; justify-content: center; padding: 0 22mm; background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 60%, #2f5bd3 100%); color: #fff; }
+.cover .kicker { color: #9fb4ff; }
+.cover h1 { break-before: avoid; font-size: 30pt; margin: 2mm 0 4mm; color: #fff; line-height: 1.1; }
+.cover .sub { font-size: 12.5pt; color: #dbe4ff; max-width: 150mm; line-height: 1.45; }
+.cover .stages { display: flex; gap: 2mm; margin-top: 8mm; }
+.cover .who { margin-top: 9mm; font-size: 9.5pt; color: #b8c6f5; }
+
+/* ---------- answers */
+.answer { border-left: 0.8mm solid #eab308; padding: 0.5mm 0 0.5mm 4mm; margin: 2mm 0 4mm; break-inside: avoid; }
+.answer > b:first-child { display: block; margin-bottom: 1mm; }
+
+.toc-end { color: #fff; font-size: 3pt; line-height: 1; display: block; }
+
+/* ---------- pagination: let long blocks continue on the next page instead of leaving gaps */
+figure.code { break-inside: auto; }
+figure.code figcaption { break-after: avoid; }
+.hl pre { orphans: 4; widows: 3; }
+.syntax, .exercise, .warn, .tryit { break-inside: auto; }
+.syntax .label, .exercise .label, .warn .label, .tryit .label { break-after: avoid; }
+table { break-inside: auto; }
+tr { break-inside: avoid; }
+.two { break-inside: auto; }
+/* code side by side is too narrow on this page and grids can't split across pages: stack them */
+.two:has(figure.code) { display: block; }
+.two:has(figure.code) > * + * { margin-top: 2mm; }
+.answer { break-inside: auto; }
+.answer > b:first-child { break-after: avoid; }
+ol.toc { columns: 3; column-gap: 8mm; font-size: 8.6pt; }
+ol.toc .toc1 { margin-top: 1.4mm; }
+ol.toc a { padding: 0.35mm 0; }
