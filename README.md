@@ -1,12 +1,16 @@
 # Shopping Cart & Checkout (PHP → Symfony)
 
-A practice project that grows step by step. Each stage is a git tag.
+[![tests](https://github.com/nauman-ahmed/shopping-cart-php/actions/workflows/tests.yml/badge.svg)](https://github.com/nauman-ahmed/shopping-cart-php/actions/workflows/tests.yml)
 
-1. **Messy PHP** (`stage-1`): everything in one `index.php`
-2. **Structured, clean code** (`stage-2`): Controller / Service / Repository layers + tests
-3. **DDD lite** (`stage-3`): rich domain model, modules, value objects
-4. **Strict DDD** (`stage-4`): Domain / Application / Infrastructure / UI, events, ports
-5. **Symfony** ← *we are here*
+A shopping cart and checkout REST API that I refactored in five stages, from a single messy PHP file to strict Domain-Driven Design on Symfony 8.1. The API stays the same in every stage; only the architecture changes, so each step can be compared directly.
+
+Each stage is a git tag. Browse one with `git checkout stage-3`, or compare two with `git diff stage-3 stage-4 --stat`. The full write-up of every stage is in [docs/shopping-cart-book.pdf](docs/shopping-cart-book.pdf).
+
+1. **Messy PHP** ([`stage-1`](../../tree/stage-1)): everything in one `index.php`
+2. **Structured, clean code** ([`stage-2`](../../tree/stage-2)): Controller / Service / Repository layers + tests
+3. **DDD lite** ([`stage-3`](../../tree/stage-3)): rich domain model, modules, value objects
+4. **Strict DDD** ([`stage-4`](../../tree/stage-4)): Domain / Application / Infrastructure / UI, events, ports
+5. **Symfony** ([`stage-5`](../../tree/stage-5), and `main`)
 
 ## Run it
 
