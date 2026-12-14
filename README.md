@@ -4,6 +4,8 @@
 
 A shopping cart and checkout REST API that I refactored in five stages, from a single messy PHP file to strict Domain-Driven Design on Symfony 8.1. The API stays the same in every stage; only the architecture changes, so each step can be compared directly.
 
+There is also a **[TypeScript version](https://github.com/nauman-ahmed/shopping-cart-ts)**: the same domain ported to NestJS + PostgreSQL, with a React frontend, JWT authentication, OpenAPI docs and Docker.
+
 Each stage is a git tag. Browse one with `git checkout stage-3`, or compare two with `git diff stage-3 stage-4 --stat`. The full write-up of every stage is in [docs/shopping-cart-book.pdf](docs/shopping-cart-book.pdf).
 
 1. **Messy PHP** ([`stage-1`](../../tree/stage-1)): everything in one `index.php`
